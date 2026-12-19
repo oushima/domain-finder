@@ -16,7 +16,7 @@ export const enUS: Messages = {
     updateAction: 'Refresh',
   },
   search: {
-    placeholder: 'Search a name, idea, or paste a list… e.g. solis.com',
+    placeholder: 'Search a domain or idea…',
     button: 'Scan',
     stop: 'Stop',
     clear: 'Clear search',

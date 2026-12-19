@@ -16,7 +16,7 @@ export const ja: Messages = {
     updateAction: '更新する',
   },
   search: {
-    placeholder: '名前やアイデアを入力、または複数まとめて貼り付け（例: solis.com）',
+    placeholder: 'ドメインやアイデアを検索…',
     button: '検索',
     stop: '停止',
     clear: '入力をクリア',

@@ -16,7 +16,7 @@ export const nl: Messages = {
     updateAction: 'Vernieuwen',
   },
   search: {
-    placeholder: 'Zoek een naam, idee of plak een lijst… bijv. solis.nl',
+    placeholder: 'Zoek een domein of idee…',
     button: 'Checken',
     stop: 'Stop',
     clear: 'Zoekveld wissen',

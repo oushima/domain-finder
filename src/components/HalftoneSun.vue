@@ -13,8 +13,18 @@ const wrapRef = ref<HTMLDivElement | null>(null)
 
 let rafId = 0
 let phase = 0
-let speedCurrent = 0.24
-let energyCurrent = 0.0
+let speedCurrent = 0.9
+let energyCurrent = 0.2
+let pointerX = 0
+let pointerY = 0
+let smoothPX = 0
+let smoothPY = 0
+
+function onPointerMove(e: PointerEvent): void {
+  if (typeof window === 'undefined' || window.innerWidth < 640) return
+  pointerX = (e.clientX / window.innerWidth - 0.5) * 2
+  pointerY = (e.clientY / window.innerHeight - 0.5) * 2
+}
 
 function drawHalftoneSun(canvas: HTMLCanvasElement, t: number, energy: number): void {
   const ctx = canvas.getContext('2d')
@@ -33,26 +43,27 @@ function drawHalftoneSun(canvas: HTMLCanvasElement, t: number, energy: number): 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, w, h)
 
-  // Rotated fine halftone dot matrix mimicking the Halftone Sun specimen
+  // Rotated print halftone screen angle with subtle organic drift
   const spacing = w < 520 ? 9.5 : 10.5
-  const angle = -0.34 // ~ -19.5deg classic print halftone screen angle
+  const angle = -0.34 + Math.sin(t * 0.35) * 0.045
   const cosA = Math.cos(angle)
   const sinA = Math.sin(angle)
 
-  const cx = w * 0.5
-  const cy = h * 0.44
-  const maxR = Math.min(w * 0.46, h * 0.62)
+  const cx = w * 0.5 + smoothPX * 22
+  const cy = h * 0.45 + smoothPY * 12
+  const maxR = Math.min(w * 0.48, h * 0.65)
 
-  // Two drifting solar lobes creating an organic fluid sun contour
-  const lobe1X = cx - maxR * 0.16 + Math.cos(t * 0.72) * maxR * 0.14
-  const lobe1Y = cy - maxR * 0.08 + Math.sin(t * 0.56) * maxR * 0.11
-  const lobe2X = cx + maxR * 0.22 + Math.sin(t * 0.64) * maxR * 0.13
-  const lobe2Y = cy + maxR * 0.12 + Math.cos(t * 0.48) * maxR * 0.12
+  // Three fluid orbiting solar lobes creating unmistakable living morphing motion
+  const lobe1X = cx + Math.cos(t * 0.95) * maxR * 0.26
+  const lobe1Y = cy + Math.sin(t * 0.72) * maxR * 0.18
+  const lobe2X = cx + Math.sin(t * 0.82 + 2.1) * maxR * 0.28
+  const lobe2Y = cy + Math.cos(t * 0.64 + 1.4) * maxR * 0.2
+  const lobe3X = cx + Math.cos(t * 0.58 + 4.2) * maxR * 0.22
+  const lobe3Y = cy + Math.sin(t * 0.91 + 3.6) * maxR * 0.16
 
-  const diag = Math.hypot(w, h) * 0.56
+  const diag = Math.hypot(w, h) * 0.58
   const cols = Math.ceil(diag / spacing)
 
-  // Color stops from the Halftone Sun specimen: Gold (#FFD23F) -> Solar (#EF6F26) -> Ember (#A32D0C)
   for (let gx = -cols; gx <= cols; gx++) {
     for (let gy = -cols; gy <= cols; gy++) {
       const rx = gx * spacing
@@ -62,46 +73,50 @@ function drawHalftoneSun(canvas: HTMLCanvasElement, t: number, energy: number): 
 
       if (x < -12 || x > w + 12 || y < -12 || y > h + 12) continue
 
-      // Organic metaball-like solar field
-      const d1 = Math.hypot(x - lobe1X, y - lobe1Y) / (maxR * 0.84)
-      const d2 = Math.hypot(x - lobe2X, y - lobe2Y) / (maxR * 0.76)
+      const d1 = Math.hypot(x - lobe1X, y - lobe1Y) / (maxR * 0.78)
+      const d2 = Math.hypot(x - lobe2X, y - lobe2Y) / (maxR * 0.74)
+      const d3 = Math.hypot(x - lobe3X, y - lobe3Y) / (maxR * 0.68)
       const dCenter = Math.hypot(x - cx, y - cy) / maxR
 
       const field1 = Math.max(0, 1 - d1 * d1)
-      const field2 = Math.max(0, 1 - d2 * d2) * 0.82
-      const ripple =
-        energy > 0.02
-          ? Math.sin(dCenter * 9.5 - t * 5.2) * 0.14 * energy * Math.max(0, 1 - dCenter * 0.9)
-          : 0
+      const field2 = Math.max(0, 1 - d2 * d2) * 0.78
+      const field3 = Math.max(0, 1 - d3 * d3) * 0.55
 
-      // Smooth fade at top/bottom/sides so canvas stays clean on neutral light/dark backgrounds
-      const edgeMask = Math.max(0, 1 - Math.pow(dCenter / 1.15, 2.2))
-      const intensity = Math.min(1, Math.max(0, (field1 + field2 * 0.72 + ripple) * edgeMask))
+      // Continuous living halftone wave ripple (amplifies cleanly when scanning)
+      const waveAmp = 0.085 + energy * 0.11
+      const waveFreq = 5.4 + energy * 3.2
+      const ripple =
+        Math.sin(dCenter * waveFreq - t * (2.3 + energy * 2.8)) *
+        waveAmp *
+        Math.max(0, 1 - dCenter * 0.85)
+
+      const edgeMask = Math.max(0, 1 - Math.pow(dCenter / 1.18, 2.1))
+      const intensity = Math.min(
+        1,
+        Math.max(0, (field1 * 0.82 + field2 * 0.62 + field3 * 0.48 + ripple) * edgeMask),
+      )
 
       if (intensity < 0.05) continue
 
-      const radius = Math.min(spacing * 0.46, Math.pow(intensity, 0.85) * spacing * 0.46)
+      const radius = Math.min(spacing * 0.47, Math.pow(intensity, 0.84) * spacing * 0.47)
       if (radius < 0.55) continue
 
-      // Interpolate Halftone Sun palette cleanly based on intensity & lobe proximity
       let r: number
       let g: number
       let b: number
-      if (intensity > 0.62) {
-        // Golden sun core (#FFD23F -> #EF6F26)
-        const k = (intensity - 0.62) / 0.38
+      if (intensity > 0.6) {
+        const k = (intensity - 0.6) / 0.4
         r = Math.round(239 + (255 - 239) * k)
         g = Math.round(111 + (210 - 111) * k)
         b = Math.round(38 + (63 - 38) * k)
       } else {
-        // Terracotta halftone dissipation (#A32D0C -> #EF6F26)
-        const k = intensity / 0.62
+        const k = intensity / 0.6
         r = Math.round(163 + (239 - 163) * k)
         g = Math.round(45 + (111 - 45) * k)
         b = Math.round(12 + (38 - 12) * k)
       }
 
-      const alpha = Math.min(0.92, intensity * 0.98)
+      const alpha = Math.min(0.94, intensity * 0.98)
       ctx.fillStyle = `rgba(${r},${g},${b},${alpha.toFixed(3)})`
       ctx.beginPath()
       ctx.arc(x, y, radius, 0, Math.PI * 2)
@@ -119,15 +134,19 @@ onMounted(() => {
     return
   }
 
+  window.addEventListener('pointermove', onPointerMove, { passive: true })
+
   let lastTime = performance.now()
   const tick = (now: number) => {
     const dt = Math.min(0.05, (now - lastTime) / 1000)
     lastTime = now
 
-    const targetSpeed = props.scanning ? 1.55 : props.focused ? 0.52 : 0.24
-    const targetEnergy = props.scanning ? 1.0 : props.focused ? 0.25 : 0.0
+    const targetSpeed = props.scanning ? 2.4 : props.focused ? 1.35 : 0.92
+    const targetEnergy = props.scanning ? 1.0 : props.focused ? 0.35 : 0.15
     speedCurrent += (targetSpeed - speedCurrent) * Math.min(1, dt * 4.5)
     energyCurrent += (targetEnergy - energyCurrent) * Math.min(1, dt * 4.0)
+    smoothPX += (pointerX - smoothPX) * Math.min(1, dt * 3.5)
+    smoothPY += (pointerY - smoothPY) * Math.min(1, dt * 3.5)
     phase += dt * speedCurrent
 
     if (!document.hidden) {
@@ -140,6 +159,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(rafId)
+  window.removeEventListener('pointermove', onPointerMove)
 })
 
 watch(
