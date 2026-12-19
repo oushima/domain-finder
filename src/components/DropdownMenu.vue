@@ -7,6 +7,7 @@ import { MOTION, pressSpring, springTo } from '../lib/motion'
 export interface DropdownOption {
   value: string
   label: string
+  mobileLabel?: string
   meta?: string
   flag?: string
   icon?: Component
@@ -22,6 +23,7 @@ const props = withDefaults(
     align?: 'left' | 'right'
     compact?: boolean
     hideLabelOnMobile?: boolean
+    fullWidthMobile?: boolean
     searchable?: boolean
     searchPlaceholder?: string
   }>(),
@@ -29,6 +31,7 @@ const props = withDefaults(
     align: 'left',
     compact: false,
     hideLabelOnMobile: false,
+    fullWidthMobile: false,
     searchable: false,
     searchPlaceholder: 'Search…',
   },
@@ -146,14 +149,21 @@ watch(
 </script>
 
 <template>
-  <div ref="rootRef" class="relative inline-flex">
+  <div
+    ref="rootRef"
+    class="relative"
+    :class="fullWidthMobile ? 'flex w-full sm:inline-flex sm:w-auto' : 'inline-flex'"
+  >
     <button
       ref="triggerRef"
       type="button"
-      class="inline-flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer select-none box-border"
-      :class="
-        compact ? 'h-9.5 px-3.5 text-[13px] font-medium' : 'h-[42px] px-4 text-sm font-medium'
-      "
+      class="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer select-none box-border"
+      :class="[
+        compact
+          ? 'h-9.5 px-2.5 sm:px-3.5 text-[13px] font-medium'
+          : 'h-[42px] px-3.5 sm:px-4 text-sm font-medium',
+        fullWidthMobile ? 'w-full sm:w-auto justify-between sm:justify-center' : '',
+      ]"
       :aria-expanded="open"
       aria-haspopup="listbox"
       :aria-label="label"
@@ -162,10 +172,18 @@ watch(
       @pointerup="pressSpring(triggerRef, false)"
       @pointerleave="pressSpring(triggerRef, false)"
     >
-      <FlagIcon v-if="currentOption?.flag" :code="currentOption.flag" />
-      <slot v-else name="icon" />
-      <span class="truncate max-w-[150px]" :class="hideLabelOnMobile ? 'hidden sm:inline' : ''">
-        {{ currentOption?.label ?? label }}
+      <span class="inline-flex items-center gap-1.5 sm:gap-2 min-w-0">
+        <FlagIcon v-if="currentOption?.flag" :code="currentOption.flag" />
+        <slot v-else name="icon" />
+        <span v-if="currentOption?.mobileLabel" class="sm:hidden font-mono text-xs font-semibold">
+          {{ currentOption.mobileLabel }}
+        </span>
+        <span
+          class="truncate max-w-[150px]"
+          :class="hideLabelOnMobile || currentOption?.mobileLabel ? 'hidden sm:inline' : ''"
+        >
+          {{ currentOption?.label ?? label }}
+        </span>
       </span>
       <ChevronDown
         class="w-3.5 h-3.5 text-[var(--ink-muted)] transition-transform duration-200 shrink-0"

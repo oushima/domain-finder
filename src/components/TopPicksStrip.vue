@@ -74,7 +74,7 @@ function onHeartClick(event: MouseEvent, item: DomainResult): void {
                 class="w-4 h-4 transition-colors"
                 :class="
                   savedDomains.has(item.domain)
-                    ? 'fill-[var(--accent-solar)] text-[var(--accent-solar)]'
+                    ? 'fill-[#EF4444] text-[#EF4444]'
                     : 'text-[var(--ink-muted)]'
                 "
               />

@@ -208,7 +208,7 @@ function formatDate(iso?: string): string {
                 class="w-4 h-4 transition-colors"
                 :class="
                   savedDomains.has(result.domain)
-                    ? 'fill-[var(--accent-solar)] text-[var(--accent-solar)]'
+                    ? 'fill-[#EF4444] text-[#EF4444]'
                     : 'text-[var(--ink-secondary)]'
                 "
               />
@@ -278,7 +278,7 @@ function formatDate(iso?: string): string {
               class="w-4 h-4"
               :class="
                 savedDomains.has(alt.domain)
-                  ? 'fill-[var(--accent-solar)] text-[var(--accent-solar)]'
+                  ? 'fill-[#EF4444] text-[#EF4444]'
                   : 'text-[var(--ink-muted)] group-hover:text-[var(--ink-primary)]'
               "
             />

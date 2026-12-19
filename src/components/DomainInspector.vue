@@ -195,11 +195,7 @@ function cloudflareUrl(domain: string): string {
           >
             <Heart
               class="w-4 h-4"
-              :class="
-                props.saved
-                  ? 'fill-[var(--accent-solar)] text-[var(--accent-solar)]'
-                  : 'text-[var(--ink-secondary)]'
-              "
+              :class="props.saved ? 'fill-[#EF4444] text-[#EF4444]' : 'text-[var(--ink-secondary)]'"
             />
           </button>
         </div>

@@ -213,7 +213,7 @@ const sourceBadge = () => {
             class="w-4 h-4 transition-colors"
             :class="
               saved
-                ? 'fill-[var(--accent-solar)] text-[var(--accent-solar)]'
+                ? 'fill-[#EF4444] text-[#EF4444]'
                 : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
             "
           />

@@ -66,7 +66,7 @@ watch(
   <div
     ref="trackRef"
     role="tablist"
-    class="relative inline-flex items-center gap-1 h-[42px] p-[3px] rounded-full bg-[var(--bg-muted)] border border-[var(--border-subtle)] select-none shrink-0 box-border"
+    class="relative flex w-full sm:inline-flex sm:w-auto items-center gap-1 h-[42px] p-[3px] rounded-full bg-[var(--bg-muted)] border border-[var(--border-subtle)] select-none shrink-0 box-border"
   >
     <div
       ref="thumbRef"
@@ -80,7 +80,7 @@ watch(
       type="button"
       role="tab"
       :aria-selected="modelValue === item.value"
-      class="relative z-10 h-full px-3.5 rounded-full text-sm font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+      class="relative z-10 flex-1 sm:flex-none justify-center h-full px-3.5 rounded-full text-sm font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
       :class="
         modelValue === item.value
           ? 'text-[var(--ink-primary)] font-semibold'

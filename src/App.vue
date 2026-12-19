@@ -383,6 +383,7 @@ const LOCALE_FLAGS: Record<Locale, 'US' | 'NL' | 'JP'> = {
 const languageOptions: DropdownOption[] = LOCALES.map((l) => ({
   value: l.code,
   label: l.label,
+  mobileLabel: l.short,
   meta: l.short,
   flag: LOCALE_FLAGS[l.code],
 }))
@@ -391,6 +392,7 @@ const currencyOptions = computed<DropdownOption[]>(() => [
   {
     value: 'auto',
     label: fmt(t.value.currency.auto, { code: detectedCurrency.value }),
+    mobileLabel: detectedCurrency.value,
     meta: detectedCurrency.value,
     flag: getCurrencyFlag(detectedCurrency.value),
     keywords:
@@ -400,6 +402,7 @@ const currencyOptions = computed<DropdownOption[]>(() => [
   ...supportedCurrencies.value.map((c) => ({
     value: c.code,
     label: `${c.code} (${c.symbol})`,
+    mobileLabel: c.code,
     meta: c.name,
     flag: c.flag,
     keywords: `${c.countries} ${c.symbol}`,
@@ -790,19 +793,23 @@ onBeforeUnmount(() => {
           : 'bg-transparent border-b border-transparent'
       "
     >
-      <div class="max-w-[960px] mx-auto h-15 px-4 sm:px-6 flex items-center justify-between gap-3">
-        <!-- Brand & Halftone Specimen Badge -->
+      <div
+        class="max-w-[960px] mx-auto h-15 px-3.5 sm:px-6 flex items-center justify-between gap-2"
+      >
+        <!-- Brand Mark & Wordmark (never squished on narrow mobile viewports) -->
         <button
           type="button"
-          class="flex items-center gap-2.5 min-w-0 cursor-pointer group"
+          class="flex items-center gap-2 sm:gap-2.5 shrink-0 cursor-pointer group"
           @click="clearSearch"
         >
-          <BrandMark :size="30" :scanning="isScanning" />
-          <div class="flex items-baseline gap-2 min-w-0">
-            <span class="text-lg font-extrabold tracking-tight text-[var(--ink-primary)]">
+          <BrandMark :size="28" :scanning="isScanning" />
+          <div class="flex items-baseline gap-2">
+            <span
+              class="text-base sm:text-lg font-extrabold tracking-tight text-[var(--ink-primary)]"
+            >
               {{ t.app.name }}
             </span>
-            <span class="hidden sm:inline text-sm font-medium text-[var(--ink-muted)]">
+            <span class="hidden md:inline text-sm font-medium text-[var(--ink-muted)]">
               {{ t.app.tagline }}
             </span>
           </div>
@@ -859,22 +866,22 @@ onBeforeUnmount(() => {
 
           <button
             type="button"
-            class="relative h-9.5 px-3.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[13px] font-semibold text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            class="relative h-9.5 px-2.5 sm:px-3.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[13px] font-semibold text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             :aria-label="t.shortlist.title"
             @click="shortlistOpen = true"
           >
             <Heart
-              class="w-3.5 h-3.5"
+              class="w-3.5 h-3.5 transition-colors"
               :class="
                 shortlist.length > 0
-                  ? 'fill-[var(--accent-solar)] text-[var(--accent-solar)]'
+                  ? 'fill-[#EF4444] text-[#EF4444]'
                   : 'text-[var(--ink-secondary)]'
               "
             />
             <span class="hidden sm:inline">{{ t.shortlist.title }}</span>
             <span
               v-if="shortlist.length > 0"
-              class="font-mono text-[11px] tabular-nums text-[var(--accent-solar)]"
+              class="font-mono text-[11px] font-semibold tabular-nums text-[#EF4444]"
             >
               {{ shortlist.length }}
             </span>
@@ -990,22 +997,22 @@ onBeforeUnmount(() => {
           />
         </form>
 
-        <!-- Single-Row Progressive Disclosure Filter Bar (uniform 42px height & 14px text) -->
-        <div class="mt-3.5 flex flex-wrap items-center gap-2 py-1">
+        <!-- Responsive Filter Bar: clean 2-col balanced grid on mobile -> single row on tablet/desktop -->
+        <div class="mt-3.5 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 py-1">
           <!-- Extensions Trigger -->
           <button
             type="button"
-            class="h-[42px] px-4 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-sm font-medium text-[var(--ink-primary)] inline-flex items-center gap-2 shrink-0 transition-colors cursor-pointer"
+            class="h-[42px] w-full sm:w-auto justify-center px-3.5 sm:px-4 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-sm font-medium text-[var(--ink-primary)] inline-flex items-center gap-2 shrink-0 transition-colors cursor-pointer"
             @click="extensionsOpen = true"
           >
-            <Globe class="w-4 h-4 text-[var(--accent-solar)]" />
-            <span class="font-mono font-semibold text-[13px]">{{ tldSummaryLabel }}</span>
+            <Globe class="w-4 h-4 text-[var(--accent-solar)] shrink-0" />
+            <span class="font-mono font-semibold text-[13px] truncate">{{ tldSummaryLabel }}</span>
           </button>
 
           <!-- Pattern & Letters Builder Trigger -->
           <button
             type="button"
-            class="h-[42px] px-4 rounded-full border text-sm font-medium inline-flex items-center gap-2 shrink-0 transition-colors cursor-pointer"
+            class="h-[42px] w-full sm:w-auto justify-center px-3.5 sm:px-4 rounded-full border text-sm font-medium inline-flex items-center gap-2 shrink-0 transition-colors cursor-pointer"
             :class="
               activePatternCount > 0
                 ? 'bg-[var(--accent-solar)]/12 border-[var(--accent-solar)]/50 text-[var(--ink-primary)] font-semibold'
@@ -1013,11 +1020,11 @@ onBeforeUnmount(() => {
             "
             @click="patternOpen = true"
           >
-            <SlidersHorizontal class="w-4 h-4 text-[var(--accent-solar)]" />
-            <span>{{ t.filters.pattern }}</span>
+            <SlidersHorizontal class="w-4 h-4 text-[var(--accent-solar)] shrink-0" />
+            <span class="truncate">{{ t.filters.pattern }}</span>
             <span
               v-if="activePatternCount > 0"
-              class="min-w-[20px] h-5 px-1.5 rounded-full bg-[var(--accent-solar)] text-[var(--ink-on-accent)] font-mono text-xs font-bold inline-flex items-center justify-center tabular-nums"
+              class="min-w-[20px] h-5 px-1.5 rounded-full bg-[var(--accent-solar)] text-[var(--ink-on-accent)] font-mono text-xs font-bold inline-flex items-center justify-center tabular-nums shrink-0"
             >
               {{ activePatternCount }}
             </span>
@@ -1029,7 +1036,7 @@ onBeforeUnmount(() => {
             role="switch"
             :aria-checked="rules.singleWordOnly"
             :title="t.filters.singleWordsHint"
-            class="h-[42px] px-4 rounded-full border text-sm font-medium inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+            class="h-[42px] w-full sm:w-auto justify-center px-3.5 sm:px-4 rounded-full border text-sm font-medium inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
             :class="
               rules.singleWordOnly
                 ? 'bg-[var(--accent-solar)]/12 border-[var(--accent-solar)]/55 text-[var(--ink-primary)] font-semibold'
@@ -1038,16 +1045,13 @@ onBeforeUnmount(() => {
             @click="toggleSingleWords"
           >
             <Type
-              class="w-4 h-4"
+              class="w-4 h-4 shrink-0"
               :class="
                 rules.singleWordOnly ? 'text-[var(--accent-solar)]' : 'text-[var(--ink-muted)]'
               "
             />
-            <span>{{ t.filters.singleWords }}</span>
+            <span class="truncate">{{ t.filters.singleWords }}</span>
           </button>
-
-          <!-- Availability Physics Segmented Control -->
-          <SegmentedControl v-model="availabilityFilter" :items="availabilitySegments" />
 
           <!-- Vibe / Tone Selector -->
           <DropdownMenu
@@ -1055,18 +1059,24 @@ onBeforeUnmount(() => {
             :options="vibeOptions"
             :label="t.filters.vibe"
             align="right"
+            full-width-mobile
             @update:model-value="onSelectVibe"
           >
             <template #icon>
-              <Sparkles class="w-4 h-4 text-[var(--accent-solar)]" />
+              <Sparkles class="w-4 h-4 text-[var(--accent-solar)] shrink-0" />
             </template>
           </DropdownMenu>
+
+          <!-- Availability Physics Segmented Control (full-width row on mobile, inline on sm+) -->
+          <div class="col-span-2 sm:col-span-1 sm:w-auto">
+            <SegmentedControl v-model="availabilityFilter" :items="availabilitySegments" />
+          </div>
 
           <!-- Reset Active Filters Trigger (with Confirmation Modal) -->
           <button
             v-if="hasAnyActiveFilters"
             type="button"
-            class="h-[42px] px-3.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--status-taken-border)] hover:text-[var(--status-taken-ink)] text-sm font-medium text-[var(--ink-secondary)] inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+            class="col-span-2 sm:col-span-1 h-[42px] w-full sm:w-auto justify-center px-3.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--status-taken-border)] hover:text-[var(--status-taken-ink)] text-sm font-medium text-[var(--ink-secondary)] inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
             @click="resetConfirmOpen = true"
           >
             <RotateCcw class="w-3.5 h-3.5" />
@@ -1117,7 +1127,7 @@ onBeforeUnmount(() => {
               v-for="rec in recentQueries.slice(0, 3)"
               :key="rec"
               type="button"
-              class="h-9 px-3.5 rounded-full bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] font-mono text-[13px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
+              class="h-9 max-w-[160px] truncate px-3.5 rounded-full bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] font-mono text-[13px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
               @click="applyExample(rec)"
             >
               {{ rec }}
