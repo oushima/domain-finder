@@ -52,6 +52,7 @@ const triggerRef = ref<HTMLButtonElement | null>(null)
 const searchRef = ref<HTMLInputElement | null>(null)
 const listWrapRef = ref<HTMLDivElement | null>(null)
 const listInnerRef = ref<HTMLDivElement | null>(null)
+const floatingStyle = ref<Record<string, string>>({})
 
 const currentOption = computed(() => props.options.find((o) => o.value === props.modelValue))
 
@@ -73,11 +74,40 @@ function measureTargetHeight(): number {
   return Math.min(MAX_LIST_HEIGHT, inner.scrollHeight)
 }
 
+function computeMenuPosition(): void {
+  if (typeof window === 'undefined' || !triggerRef.value) {
+    floatingStyle.value = {}
+    return
+  }
+  const rect = triggerRef.value.getBoundingClientRect()
+  const vw = window.innerWidth
+  const margin = 12
+  const desiredWidth = props.searchable
+    ? Math.min(308, vw - margin * 2)
+    : Math.min(224, vw - margin * 2)
+  const top = Math.min(rect.bottom + 8, window.innerHeight - 160)
+
+  if (vw < 640) {
+    // On narrow mobile screens, anchor cleanly inside viewport bounds with 12px safe margins
+    let left = props.align === 'right' ? rect.right - desiredWidth : rect.left
+    left = Math.max(margin, Math.min(left, vw - desiredWidth - margin))
+    floatingStyle.value = {
+      position: 'fixed',
+      top: `${Math.round(top)}px`,
+      left: `${Math.round(left)}px`,
+      width: `${Math.round(desiredWidth)}px`,
+    }
+  } else {
+    floatingStyle.value = {}
+  }
+}
+
 async function setOpen(next: boolean): Promise<void> {
   if (next === open.value) return
   open.value = next
   if (next) {
     filterText.value = ''
+    computeMenuPosition()
     rendered.value = true
     await nextTick()
     if (listWrapRef.value) {
@@ -199,11 +229,12 @@ watch(
       ref="menuRef"
       role="listbox"
       :aria-label="label"
-      class="liquid-glass absolute top-[calc(100%+8px)] z-40 rounded-2xl p-2"
+      class="liquid-glass absolute top-[calc(100%+8px)] z-50 rounded-2xl p-2"
       :class="[
         align === 'right' ? 'right-0 origin-top-right' : 'left-0 origin-top-left',
         searchable ? 'w-[308px] max-w-[calc(100vw-24px)]' : 'min-w-[224px]',
       ]"
+      :style="floatingStyle"
     >
       <!-- Optional inline search input -->
       <div v-if="searchable" class="relative mb-2">
