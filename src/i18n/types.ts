@@ -162,6 +162,7 @@ export interface Messages {
     similar_tone: string
     visual_twin: string
     same_dna: string
+    domain_hack: string
   }
   inspector: {
     title: string
@@ -169,15 +170,26 @@ export interface Messages {
     brandScoreSection: string
     dnsSection: string
     registrationSection: string
+    handlesSection: string
+    handlesSubtitle: string
     statusLabel: string
     sourceLabel: string
     latencyLabel: string
     registrarLabel: string
     createdLabel: string
     expiresLabel: string
+    ageLabel: string
+    ageYears: string
     nameserversLabel: string
+    aRecordsLabel: string
+    mxRecordsLabel: string
+    txtRecordsLabel: string
     noRecords: string
+    loadingDeep: string
+    recheck: string
     checkCloudflare: string
+    checkPorkbun: string
+    checkIcann: string
     exploreSimilar: string
     close: string
   }
@@ -186,7 +198,10 @@ export interface Messages {
     subtitle: string
     emptyTitle: string
     emptySubtitle: string
+    totalAnnual: string
+    notePlaceholder: string
     exportCsv: string
+    exportJson: string
     exportMarkdown: string
     clearAll: string
     remove: string
@@ -221,5 +236,18 @@ export interface Messages {
     message: string
     confirm: string
     cancel: string
+  }
+  extras: {
+    shareLink: string
+    shareCopied: string
+    installApp: string
+    shortcutsTitle: string
+    shortcutsSubtitle: string
+    shortcutSearch: string
+    shortcutPattern: string
+    shortcutExtensions: string
+    shortcutShortlist: string
+    shortcutHelp: string
+    shortcutClose: string
   }
 }

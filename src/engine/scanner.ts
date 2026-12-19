@@ -1,5 +1,6 @@
 import type { PatternRules } from './patterns'
 import {
+  findDomainHacks,
   generateCandidates,
   scoreCandidate,
   type Candidate,
@@ -22,6 +23,9 @@ export interface DomainResult {
   expiresAt?: string
   nameservers?: string[]
   dnsRecords?: string[]
+  mxRecords?: string[]
+  txtRecords?: string[]
+  note?: string
   checkedAtMs: number
   latencyMs: number
   score: number
@@ -245,7 +249,7 @@ const DOH_PROVIDERS = [
 
 async function queryDohWithFailover(
   domain: string,
-  type: 'NS' | 'A',
+  type: 'NS' | 'A' | 'AAAA' | 'MX' | 'TXT',
   signal: AbortSignal,
   preferIndex = 0,
 ): Promise<{ status: number; answers: string[]; providerIndex: number } | null> {
@@ -515,6 +519,74 @@ export async function verifyDomainEdge(
   }
 }
 
+/**
+ * On-demand deep inspection for a single domain opened in the Inspector drawer.
+ * Fetches authoritative RDAP metadata plus live A, MX, TXT, and NS DNS records
+ * while respecting per-host pacing and circuit breakers.
+ */
+export async function inspectDomainDeep(
+  base: DomainResult,
+  parentSignal: AbortSignal,
+  forceFresh = false,
+): Promise<DomainResult> {
+  if (forceFresh) {
+    checkCache.delete(base.domain)
+  }
+  const { signal, cleanup } = withTimeoutSignal(parentSignal, 5500)
+  const started = performance.now()
+  try {
+    const mode = await detectEngineMode()
+    let goData: Partial<DomainResult> | null = null
+    if (mode === 'go') {
+      try {
+        const res = await fetch(`./api/inspect?domain=${encodeURIComponent(base.domain)}`, {
+          signal,
+          headers: { Accept: 'application/json' },
+        })
+        if (res.ok) {
+          goData = (await res.json()) as Partial<DomainResult>
+        }
+      } catch {
+        /* Fall back cleanly to Edge Direct deep inspection. */
+      }
+    }
+
+    const [edgeRes, aRes, mxRes, txtRes] = await Promise.all([
+      goData ? Promise.resolve(null) : verifyDomainEdge(base.domain, base.tld, signal, true),
+      queryDohWithFailover(base.domain, 'A', signal, 0),
+      queryDohWithFailover(base.domain, 'MX', signal, 0),
+      queryDohWithFailover(base.domain, 'TXT', signal, 1),
+    ])
+
+    const primary = goData ?? edgeRes
+    const latencyMs = Math.round(performance.now() - started)
+
+    return {
+      ...base,
+      status: (primary?.status as AvailabilityStatus) ?? base.status,
+      source: primary?.source ?? base.source,
+      confidence: (primary?.confidence as DomainResult['confidence']) ?? base.confidence,
+      registrar: primary?.registrar ?? base.registrar,
+      createdAt: primary?.createdAt ?? base.createdAt,
+      expiresAt: primary?.expiresAt ?? base.expiresAt,
+      nameservers:
+        primary?.nameservers && primary.nameservers.length > 0
+          ? primary.nameservers
+          : base.nameservers,
+      dnsRecords: aRes && aRes.answers.length > 0 ? aRes.answers : base.dnsRecords,
+      mxRecords: mxRes && mxRes.answers.length > 0 ? mxRes.answers : base.mxRecords,
+      txtRecords:
+        txtRes && txtRes.answers.length > 0
+          ? txtRes.answers.map((s) => s.replace(/^"|"$/g, '')).slice(0, 4)
+          : base.txtRecords,
+      latencyMs: primary?.latencyMs || latencyMs,
+      checkedAtMs: Date.now(),
+    }
+  } finally {
+    cleanup()
+  }
+}
+
 export interface ScanCallbacks {
   onInit: (placeholders: DomainResult[], mode: EngineMode) => void
   onUpdate: (result: DomainResult) => void
@@ -536,18 +608,50 @@ export async function runDomainScan(
   const limit = params.limit ?? 22
   const candidates = generateCandidates(params.query, params.vibe, params.rules, limit)
 
-  const jobs: Array<{ cand: Candidate; tld: string; domain: string }> = []
+  const jobs: Array<{ cand: Candidate; tld: string; domain: string; isDomainHack?: boolean }> = []
+  const jobSeen = new Set<string>()
+
+  // 0. Include clever domain hacks when the query naturally splits into a real TLD (e.g. "kanso" -> "kan.so")
+  if (!params.rules.singleWordOnly && !params.query.includes(',')) {
+    for (const hack of findDomainHacks(params.query)) {
+      const domain = `${hack.stem}.${hack.tld}`
+      if (jobSeen.has(domain)) continue
+      jobSeen.add(domain)
+      jobs.push({
+        cand: {
+          stem: hack.stem,
+          isSingleWord: true,
+          isRealWord: true,
+          isExact: false,
+          relation: 'hack',
+          vibe: params.vibe === 'any' ? 'solar' : params.vibe,
+          matchHint: hack.fullWord,
+        },
+        tld: hack.tld,
+        domain,
+        isDomainHack: true,
+      })
+    }
+  }
+
   for (const cand of candidates) {
     const maxTlds = cand.isExact ? tlds.length : Math.min(tlds.length, 3)
     for (let i = 0; i < maxTlds; i++) {
       const tld = tlds[i]
-      jobs.push({ cand, tld, domain: `${cand.stem}.${tld}` })
+      const domain = `${cand.stem}.${tld}`
+      if (jobSeen.has(domain)) continue
+      jobSeen.add(domain)
+      jobs.push({ cand, tld, domain })
     }
   }
 
-  const placeholders: DomainResult[] = jobs.map(({ cand, tld, domain }) => {
+  const placeholders: DomainResult[] = jobs.map(({ cand, tld, domain, isDomainHack }) => {
     const info = getTldInfo(tld)
     const { score, reasons } = scoreCandidate(cand, tld, params.query)
+    const finalReasons: ReasonCode[] = isDomainHack
+      ? (['domain_hack', ...reasons.filter((r) => r !== 'domain_hack')].slice(0, 3) as ReasonCode[])
+      : reasons
+    const finalScore = isDomainHack ? Math.min(98, score + 10) : score
     const cached = checkCache.get(domain)
     const isFreshCache = cached && Date.now() < cached.expiresAtMs
     return {
@@ -564,8 +668,8 @@ export async function runDomainScan(
       dnsRecords: isFreshCache ? cached.dnsRecords : undefined,
       checkedAtMs: Date.now(),
       latencyMs: isFreshCache ? cached.latencyMs : 0,
-      score,
-      reasons,
+      score: finalScore,
+      reasons: finalReasons,
       isSingleWord: cand.isSingleWord,
       isExact: cand.isExact,
       relation: cand.relation,
@@ -586,10 +690,44 @@ export async function runDomainScan(
   }
 
   if (mode === 'go') {
-    const ok = await streamFromGoBackend(params, tlds, limit, signal, callbacks.onUpdate)
+    const resolvedByGo = new Set<string>()
+    const ok = await streamFromGoBackend(params, tlds, limit, signal, (updated) => {
+      resolvedByGo.add(updated.domain)
+      callbacks.onUpdate(updated)
+    })
     if (signal.aborted) return
     if (ok) {
-      callbacks.onComplete()
+      // Verify any extra client-generated jobs (e.g. Domain Hacks like kan.so) not returned by Go
+      const remaining = jobs.filter((j) => !resolvedByGo.has(j.domain))
+      const byDom = new Map(placeholders.map((p) => [p.domain, p]))
+      await Promise.all(
+        remaining.map(async (job) => {
+          const base = byDom.get(job.domain)
+          if (!base || signal.aborted) return
+          try {
+            const res = await verifyDomainEdge(job.domain, job.tld, signal, false)
+            if (signal.aborted) return
+            callbacks.onUpdate({
+              ...base,
+              status: res.status,
+              source: res.source,
+              confidence: res.confidence,
+              registrar: res.registrar,
+              createdAt: res.createdAt,
+              expiresAt: res.expiresAt,
+              nameservers: res.nameservers,
+              dnsRecords: res.dnsRecords,
+              latencyMs: res.latencyMs,
+              checkedAtMs: Date.now(),
+            })
+          } catch {
+            if (!signal.aborted) {
+              callbacks.onUpdate({ ...base, status: 'unknown', source: 'dns', confidence: 'dns' })
+            }
+          }
+        }),
+      )
+      if (!signal.aborted) callbacks.onComplete()
       return
     }
   }

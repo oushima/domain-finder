@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ExternalLink, Heart, Sparkles } from '@lucide/vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { ExternalLink, Heart, RefreshCw, Sparkles } from '@lucide/vue'
 import LiquidGlassSheet from './LiquidGlassSheet.vue'
-import type { DomainResult } from '../engine/scanner'
+import { inspectDomainDeep, type DomainResult } from '../engine/scanner'
+import { fmt, t } from '../i18n'
 import { formatPrice } from '../lib/currency'
-import { t } from '../i18n'
 
 const props = defineProps<{
   domain: DomainResult | null
@@ -14,7 +15,49 @@ const emit = defineEmits<{
   close: []
   toggleSave: [item: DomainResult]
   exploreSimilar: [stem: string]
+  updated: [item: DomainResult]
 }>()
+
+const deepLoading = ref(false)
+let inspectAbort: AbortController | null = null
+
+async function runDeepCheck(target: DomainResult, forceFresh = false): Promise<void> {
+  inspectAbort?.abort()
+  const controller = new AbortController()
+  inspectAbort = controller
+  deepLoading.value = true
+  try {
+    const fresh = await inspectDomainDeep(target, controller.signal, forceFresh)
+    if (!controller.signal.aborted) {
+      emit('updated', fresh)
+    }
+  } catch {
+    /* Keep existing result cleanly. */
+  } finally {
+    if (inspectAbort === controller) {
+      deepLoading.value = false
+    }
+  }
+}
+
+watch(
+  () => props.domain?.domain,
+  (dom) => {
+    if (dom && props.domain) {
+      // Automatically enrich with deep RDAP + A/MX/TXT DNS on open if not already enriched
+      if (!props.domain.mxRecords && !props.domain.dnsRecords && !props.domain.registrar) {
+        void runDeepCheck(props.domain, false)
+      }
+    } else {
+      inspectAbort?.abort()
+      deepLoading.value = false
+    }
+  },
+)
+
+onBeforeUnmount(() => {
+  inspectAbort?.abort()
+})
 
 function formatDate(iso?: string): string {
   if (!iso) return '—'
@@ -22,8 +65,47 @@ function formatDate(iso?: string): string {
   return Number.isNaN(d.getTime()) ? iso.slice(0, 10) : d.toISOString().slice(0, 10)
 }
 
+const domainAgeYears = computed(() => {
+  if (!props.domain?.createdAt) return null
+  const created = new Date(props.domain.createdAt)
+  if (Number.isNaN(created.getTime())) return null
+  const years = (Date.now() - created.getTime()) / (365.25 * 24 * 60 * 60 * 1000)
+  return years >= 0.5 ? Math.round(years * 10) / 10 : null
+})
+
+const hasAnyDns = computed(() => {
+  const d = props.domain
+  if (!d) return false
+  return Boolean(
+    d.nameservers?.length || d.dnsRecords?.length || d.mxRecords?.length || d.txtRecords?.length,
+  )
+})
+
+const handlePlatforms = computed(() => {
+  const stem = props.domain?.stem ?? ''
+  if (!stem) return []
+  return [
+    { name: 'GitHub', url: `https://github.com/${encodeURIComponent(stem)}` },
+    { name: 'X', url: `https://x.com/${encodeURIComponent(stem)}` },
+    { name: 'Instagram', url: `https://instagram.com/${encodeURIComponent(stem)}` },
+    { name: 'npm', url: `https://www.npmjs.com/package/${encodeURIComponent(stem)}` },
+    {
+      name: 'Product Hunt',
+      url: `https://www.producthunt.com/search?q=${encodeURIComponent(stem)}`,
+    },
+  ]
+})
+
 function cloudflareUrl(domain: string): string {
   return `https://domains.cloudflare.com/?domain=${encodeURIComponent(domain)}`
+}
+
+function porkbunUrl(domain: string): string {
+  return `https://porkbun.com/checkout/search?q=${encodeURIComponent(domain)}`
+}
+
+function icannUrl(domain: string): string {
+  return `https://lookup.icann.org/en/lookup?name=${encodeURIComponent(domain)}`
 }
 </script>
 
@@ -41,17 +123,29 @@ function cloudflareUrl(domain: string): string {
     :close-label="t.inspector.close"
     @close="emit('close')"
   >
-    <div v-if="domain" class="space-y-5">
+    <div v-if="domain" class="space-y-4">
       <!-- Live Verification Summary -->
       <section
         class="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-3"
       >
-        <p class="font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
-          {{ t.inspector.verificationSection }}
-        </p>
+        <div class="flex items-center justify-between gap-2">
+          <p class="font-mono text-xs uppercase tracking-[0.1em] text-[var(--ink-muted)]">
+            {{ t.inspector.verificationSection }}
+          </p>
+          <button
+            type="button"
+            :disabled="deepLoading"
+            class="h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)]/70 hover:bg-[var(--bg-hover)] text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+            @click="runDeepCheck(domain, true)"
+          >
+            <RefreshCw class="w-3 h-3" :class="deepLoading ? 'animate-spin' : ''" />
+            <span>{{ t.inspector.recheck }}</span>
+          </button>
+        </div>
+
         <dl class="grid grid-cols-2 gap-3 text-sm">
           <div>
-            <dt class="text-[11px] text-[var(--ink-muted)]">{{ t.inspector.statusLabel }}</dt>
+            <dt class="text-xs text-[var(--ink-muted)]">{{ t.inspector.statusLabel }}</dt>
             <dd
               class="font-semibold mt-0.5"
               :class="
@@ -72,19 +166,19 @@ function cloudflareUrl(domain: string): string {
             </dd>
           </div>
           <div>
-            <dt class="text-[11px] text-[var(--ink-muted)]">{{ t.inspector.sourceLabel }}</dt>
+            <dt class="text-xs text-[var(--ink-muted)]">{{ t.inspector.sourceLabel }}</dt>
             <dd class="font-mono text-xs uppercase text-[var(--ink-primary)] mt-1">
               {{ domain.source.replace('+cache', ' (cached)') }}
             </dd>
           </div>
           <div>
-            <dt class="text-[11px] text-[var(--ink-muted)]">{{ t.inspector.latencyLabel }}</dt>
+            <dt class="text-xs text-[var(--ink-muted)]">{{ t.inspector.latencyLabel }}</dt>
             <dd class="font-mono text-xs tabular-nums text-[var(--ink-primary)] mt-1">
               {{ domain.latencyMs > 0 ? `${domain.latencyMs} ms` : '—' }}
             </dd>
           </div>
           <div>
-            <dt class="text-[11px] text-[var(--ink-muted)]">{{ t.results.scoreLabel }}</dt>
+            <dt class="text-xs text-[var(--ink-muted)]">{{ t.results.scoreLabel }}</dt>
             <dd
               class="font-mono text-xs tabular-nums text-[var(--accent-solar)] font-semibold mt-1"
             >
@@ -92,6 +186,10 @@ function cloudflareUrl(domain: string): string {
             </dd>
           </div>
         </dl>
+
+        <p v-if="deepLoading" class="text-xs text-[var(--ink-muted)]">
+          {{ t.inspector.loadingDeep }}
+        </p>
       </section>
 
       <!-- Brandability Score Bar & Reasons -->
@@ -99,7 +197,7 @@ function cloudflareUrl(domain: string): string {
         class="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-3"
       >
         <div class="flex items-center justify-between">
-          <p class="font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
+          <p class="font-mono text-xs uppercase tracking-[0.1em] text-[var(--ink-muted)]">
             {{ t.inspector.brandScoreSection }}
           </p>
           <span class="font-mono text-xs font-bold text-[var(--ink-primary)] tabular-nums">
@@ -131,53 +229,142 @@ function cloudflareUrl(domain: string): string {
         v-if="domain.registrar || domain.createdAt || domain.expiresAt"
         class="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2.5"
       >
-        <p class="font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
+        <p class="font-mono text-xs uppercase tracking-[0.1em] text-[var(--ink-muted)]">
           {{ t.inspector.registrationSection }}
         </p>
-        <dl class="space-y-2 text-xs">
+        <dl class="space-y-2 text-sm">
           <div v-if="domain.registrar" class="flex justify-between gap-3">
-            <dt class="text-[var(--ink-muted)]">{{ t.inspector.registrarLabel }}</dt>
-            <dd class="font-medium text-[var(--ink-primary)] text-right">{{ domain.registrar }}</dd>
+            <dt class="text-xs text-[var(--ink-muted)]">{{ t.inspector.registrarLabel }}</dt>
+            <dd class="font-medium text-[var(--ink-primary)] text-right text-xs">
+              {{ domain.registrar }}
+            </dd>
           </div>
           <div v-if="domain.createdAt" class="flex justify-between gap-3">
-            <dt class="text-[var(--ink-muted)]">{{ t.inspector.createdLabel }}</dt>
-            <dd class="font-mono tabular-nums text-[var(--ink-primary)]">
+            <dt class="text-xs text-[var(--ink-muted)]">{{ t.inspector.createdLabel }}</dt>
+            <dd class="font-mono text-xs tabular-nums text-[var(--ink-primary)]">
               {{ formatDate(domain.createdAt) }}
             </dd>
           </div>
+          <div v-if="domainAgeYears !== null" class="flex justify-between gap-3">
+            <dt class="text-xs text-[var(--ink-muted)]">{{ t.inspector.ageLabel }}</dt>
+            <dd class="font-mono text-xs tabular-nums text-[var(--ink-primary)]">
+              {{ fmt(t.inspector.ageYears, { n: domainAgeYears }) }}
+            </dd>
+          </div>
           <div v-if="domain.expiresAt" class="flex justify-between gap-3">
-            <dt class="text-[var(--ink-muted)]">{{ t.inspector.expiresLabel }}</dt>
-            <dd class="font-mono tabular-nums text-[var(--ink-primary)]">
+            <dt class="text-xs text-[var(--ink-muted)]">{{ t.inspector.expiresLabel }}</dt>
+            <dd class="font-mono text-xs tabular-nums text-[var(--ink-primary)]">
               {{ formatDate(domain.expiresAt) }}
             </dd>
           </div>
         </dl>
       </section>
 
-      <!-- DNS & Nameservers -->
+      <!-- Full Live DNS Records (NS, A, MX, TXT) -->
+      <section
+        class="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-3"
+      >
+        <p class="font-mono text-xs uppercase tracking-[0.1em] text-[var(--ink-muted)]">
+          {{ t.inspector.dnsSection }}
+        </p>
+
+        <template v-if="hasAnyDns">
+          <div v-if="domain.nameservers?.length" class="space-y-1.5">
+            <p class="text-xs font-medium text-[var(--ink-muted)]">
+              {{ t.inspector.nameserversLabel }}
+            </p>
+            <ul class="space-y-1">
+              <li
+                v-for="ns in domain.nameservers"
+                :key="ns"
+                class="font-mono text-xs text-[var(--ink-primary)] px-2.5 py-1.5 rounded-lg bg-[var(--bg-muted)] truncate"
+              >
+                {{ ns }}
+              </li>
+            </ul>
+          </div>
+
+          <div v-if="domain.dnsRecords?.length" class="space-y-1.5">
+            <p class="text-xs font-medium text-[var(--ink-muted)]">
+              {{ t.inspector.aRecordsLabel }}
+            </p>
+            <div class="flex flex-wrap gap-1.5">
+              <span
+                v-for="ip in domain.dnsRecords"
+                :key="ip"
+                class="font-mono text-xs text-[var(--ink-primary)] px-2.5 py-1 rounded-lg bg-[var(--bg-muted)]"
+              >
+                {{ ip }}
+              </span>
+            </div>
+          </div>
+
+          <div v-if="domain.mxRecords?.length" class="space-y-1.5">
+            <p class="text-xs font-medium text-[var(--ink-muted)]">
+              {{ t.inspector.mxRecordsLabel }}
+            </p>
+            <ul class="space-y-1">
+              <li
+                v-for="mx in domain.mxRecords.slice(0, 4)"
+                :key="mx"
+                class="font-mono text-xs text-[var(--ink-primary)] px-2.5 py-1.5 rounded-lg bg-[var(--bg-muted)] truncate"
+              >
+                {{ mx }}
+              </li>
+            </ul>
+          </div>
+
+          <div v-if="domain.txtRecords?.length" class="space-y-1.5">
+            <p class="text-xs font-medium text-[var(--ink-muted)]">
+              {{ t.inspector.txtRecordsLabel }}
+            </p>
+            <ul class="space-y-1">
+              <li
+                v-for="(txt, i) in domain.txtRecords"
+                :key="i"
+                class="font-mono text-[11px] text-[var(--ink-secondary)] px-2.5 py-1.5 rounded-lg bg-[var(--bg-muted)] break-all"
+              >
+                {{ txt }}
+              </li>
+            </ul>
+          </div>
+        </template>
+
+        <p v-else class="text-xs text-[var(--ink-muted)]">
+          {{ deepLoading ? t.inspector.loadingDeep : t.inspector.noRecords }}
+        </p>
+      </section>
+
+      <!-- Matching Social & Developer Handles -->
       <section
         class="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2.5"
       >
-        <p class="font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
-          {{ t.inspector.dnsSection }}
-        </p>
-        <ul v-if="domain.nameservers && domain.nameservers.length > 0" class="space-y-1.5">
-          <li
-            v-for="ns in domain.nameservers"
-            :key="ns"
-            class="font-mono text-xs text-[var(--ink-primary)] px-2.5 py-1.5 rounded-lg bg-[var(--bg-muted)] truncate"
+        <div>
+          <p class="font-mono text-xs uppercase tracking-[0.1em] text-[var(--ink-muted)]">
+            {{ t.inspector.handlesSection }}
+          </p>
+          <p class="text-xs text-[var(--ink-secondary)] mt-0.5">
+            {{ fmt(t.inspector.handlesSubtitle, { stem: domain.stem }) }}
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <a
+            v-for="platform in handlePlatforms"
+            :key="platform.name"
+            :href="platform.url"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="h-8 px-3 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-muted)]/70 hover:border-[var(--accent-solar)]/50 hover:text-[var(--ink-primary)] text-xs font-medium text-[var(--ink-secondary)] inline-flex items-center gap-1.5 transition-colors"
           >
-            {{ ns }}
-          </li>
-        </ul>
-        <p v-else class="text-xs text-[var(--ink-muted)]">
-          {{ t.inspector.noRecords }}
-        </p>
+            <span>{{ platform.name }}</span>
+            <ExternalLink class="w-3 h-3 text-[var(--ink-muted)]" />
+          </a>
+        </div>
       </section>
     </div>
 
     <template #footer>
-      <div v-if="domain" class="flex flex-col gap-2">
+      <div v-if="domain" class="space-y-2">
         <div class="flex items-center gap-2">
           <a
             :href="cloudflareUrl(domain.domain)"
@@ -194,19 +381,40 @@ function cloudflareUrl(domain: string): string {
             @click="emit('toggleSave', domain)"
           >
             <Heart
-              class="w-4 h-4"
+              class="w-4 h-4 transition-colors"
               :class="props.saved ? 'fill-[#EF4444] text-[#EF4444]' : 'text-[var(--ink-secondary)]'"
             />
           </button>
         </div>
-        <button
-          type="button"
-          class="w-full h-10 px-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/60 hover:bg-[var(--bg-hover)] text-xs font-semibold text-[var(--ink-primary)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
-          @click="emit('exploreSimilar', domain.stem)"
-        >
-          <Sparkles class="w-3.5 h-3.5 text-[var(--accent-solar)]" />
-          {{ t.inspector.exploreSimilar }}
-        </button>
+
+        <div class="grid grid-cols-3 gap-2">
+          <a
+            :href="porkbunUrl(domain.domain)"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="h-9 px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/60 hover:bg-[var(--bg-hover)] text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center justify-center gap-1 transition-colors"
+          >
+            <span>{{ t.inspector.checkPorkbun }}</span>
+            <ExternalLink class="w-3 h-3" />
+          </a>
+          <a
+            :href="icannUrl(domain.domain)"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="h-9 px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/60 hover:bg-[var(--bg-hover)] text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center justify-center gap-1 transition-colors"
+          >
+            <span>{{ t.inspector.checkIcann }}</span>
+            <ExternalLink class="w-3 h-3" />
+          </a>
+          <button
+            type="button"
+            class="h-9 px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/60 hover:bg-[var(--bg-hover)] text-xs font-semibold text-[var(--ink-primary)] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
+            @click="emit('exploreSimilar', domain.stem)"
+          >
+            <Sparkles class="w-3 h-3 text-[var(--accent-solar)]" />
+            <span class="truncate">{{ t.filters.vibe }}</span>
+          </button>
+        </div>
       </div>
     </template>
   </LiquidGlassSheet>

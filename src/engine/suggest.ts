@@ -30,6 +30,7 @@ export type ReasonCode =
   | 'similar_tone'
   | 'visual_twin'
   | 'same_dna'
+  | 'domain_hack'
 
 export interface Candidate {
   stem: string
@@ -773,6 +774,60 @@ function synthesizeFromRules(
     }
   }
   return found
+}
+
+export interface DomainHack {
+  stem: string
+  tld: string
+  fullWord: string
+}
+
+const HACK_TLDS = [
+  'studio',
+  'design',
+  'cloud',
+  'page',
+  'tech',
+  'app',
+  'dev',
+  'com',
+  'net',
+  'org',
+  'io',
+  'ai',
+  'co',
+  'so',
+  'sh',
+  'me',
+  'to',
+  'nl',
+  'jp',
+  'uk',
+  'de',
+  'eu',
+  'gg',
+]
+
+/**
+ * Detects clever domain hacks where a query word naturally ends with a real TLD
+ * (e.g. "studio" -> "stud.io", "kanso" -> "kan.so", "marco" -> "mar.co", "delish" -> "deli.sh").
+ */
+export function findDomainHacks(query: string): DomainHack[] {
+  const stem = sanitizeStem(query)
+  if (!stem || stem.length < 4 || stem.includes('-')) return []
+  const hacks: DomainHack[] = []
+  const seen = new Set<string>()
+  for (const tld of HACK_TLDS) {
+    if (stem.endsWith(tld) && stem.length - tld.length >= 2) {
+      const left = stem.slice(0, stem.length - tld.length)
+      const key = `${left}.${tld}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        hacks.push({ stem: left, tld, fullWord: stem })
+      }
+    }
+  }
+  return hacks.slice(0, 3)
 }
 
 export function generateCandidates(

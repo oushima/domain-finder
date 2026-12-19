@@ -1,0 +1,120 @@
+import { createEmptyRules, type PatternRules } from '../engine/patterns'
+import type { VibeId } from '../engine/suggest'
+
+export interface SharedSearchState {
+  query: string
+  tlds: string[]
+  vibe: VibeId
+  rules: PatternRules
+}
+
+const VALID_VIBES = new Set<VibeId>([
+  'any',
+  'solar',
+  'minimal',
+  'tech',
+  'nature',
+  'craft',
+  'playful',
+  'japanese',
+  'dutch',
+  'blend',
+])
+
+export function buildShareUrl(state: SharedSearchState, baseHref: string): string {
+  const url = new URL(baseHref)
+  url.search = ''
+  if (state.query.trim()) url.searchParams.set('q', state.query.trim())
+  if (state.tlds.length > 0) url.searchParams.set('tlds', state.tlds.join(','))
+  if (state.vibe !== 'any') url.searchParams.set('vibe', state.vibe)
+  const r = state.rules
+  if (r.contains.length > 0) url.searchParams.set('has', r.contains.join(','))
+  if (r.excludes.length > 0) url.searchParams.set('no', r.excludes.join(','))
+  if (r.startsWith) url.searchParams.set('sw', r.startsWith)
+  if (r.endsWith) url.searchParams.set('ew', r.endsWith)
+  if (r.minLength > 0) url.searchParams.set('min', String(r.minLength))
+  if (r.maxLength > 0) url.searchParams.set('max', String(r.maxLength))
+  if (r.wildcard) url.searchParams.set('mask', r.wildcard)
+  if (r.singleWordOnly) url.searchParams.set('single', '1')
+  if (r.realWordsOnly) url.searchParams.set('real', '1')
+  if (r.dnaMatch) url.searchParams.set('dna', '1')
+  if (r.lettersOnly) url.searchParams.set('az', '1')
+  if (r.pronounceableOnly) url.searchParams.set('pron', '1')
+  if (r.positions.length > 0) {
+    url.searchParams.set('pos', r.positions.map((p) => `${p.index}:${p.value}`).join(','))
+  }
+  return url.toString()
+}
+
+export function parseShareUrl(href: string): Partial<SharedSearchState> | null {
+  try {
+    const url = new URL(href)
+    const p = url.searchParams
+    const keys = [
+      'q',
+      'tlds',
+      'vibe',
+      'has',
+      'no',
+      'sw',
+      'ew',
+      'min',
+      'max',
+      'mask',
+      'single',
+      'real',
+      'dna',
+      'az',
+      'pron',
+      'pos',
+    ]
+    if (!keys.some((k) => p.has(k))) return null
+
+    const rules = createEmptyRules()
+    if (p.get('has')) rules.contains = p.get('has')!.split(',').filter(Boolean)
+    if (p.get('no')) rules.excludes = p.get('no')!.split(',').filter(Boolean)
+    if (p.get('sw')) rules.startsWith = p.get('sw')!.trim().toLowerCase()
+    if (p.get('ew')) rules.endsWith = p.get('ew')!.trim().toLowerCase()
+    if (p.get('min')) rules.minLength = Math.max(0, Number(p.get('min')) || 0)
+    if (p.get('max')) rules.maxLength = Math.max(0, Number(p.get('max')) || 0)
+    if (p.get('mask')) rules.wildcard = p.get('mask')!.trim()
+    rules.singleWordOnly = p.get('single') === '1'
+    rules.realWordsOnly = p.get('real') === '1'
+    rules.dnaMatch = p.get('dna') === '1'
+    rules.lettersOnly = p.get('az') === '1'
+    rules.pronounceableOnly = p.get('pron') === '1'
+
+    if (p.get('pos')) {
+      rules.positions = p
+        .get('pos')!
+        .split(',')
+        .map((token, idx) => {
+          const [rawIdx, val] = token.split(':')
+          return {
+            id: `url-${idx}`,
+            index: Number(rawIdx) || 0,
+            value: (val ?? '').trim().toLowerCase(),
+          }
+        })
+        .filter((x) => x.index !== 0 && x.value.length > 0)
+    }
+
+    const rawVibe = (p.get('vibe') ?? 'any') as VibeId
+    const tlds = p.get('tlds')
+      ? p
+          .get('tlds')!
+          .split(',')
+          .map((t) => t.trim().toLowerCase().replace(/^\./, ''))
+          .filter(Boolean)
+      : undefined
+
+    return {
+      query: p.get('q') ?? '',
+      tlds,
+      vibe: VALID_VIBES.has(rawVibe) ? rawVibe : 'any',
+      rules,
+    }
+  } catch {
+    return null
+  }
+}

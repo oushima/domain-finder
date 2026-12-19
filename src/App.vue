@@ -2,7 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ArrowUpDown,
+  Check,
   Coins,
+  Download,
   Globe,
   Heart,
   Languages,
@@ -11,6 +13,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Share2,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -28,6 +31,7 @@ import ExtensionsSheet from './components/ExtensionsSheet.vue'
 import HalftoneSun from './components/HalftoneSun.vue'
 import PatternBuilder from './components/PatternBuilder.vue'
 import SegmentedControl from './components/SegmentedControl.vue'
+import ShortcutsModal from './components/ShortcutsModal.vue'
 import ShortlistDrawer from './components/ShortlistDrawer.vue'
 import TopPicksStrip from './components/TopPicksStrip.vue'
 import {
@@ -64,6 +68,7 @@ import {
   type FilterPreset,
 } from './lib/db'
 import { MOTION, pressSpring, springTo } from './lib/motion'
+import { buildShareUrl, parseShareUrl } from './lib/shareUrl'
 import { resolvedTheme, setTheme, themeMode, type ThemeMode } from './lib/theme'
 import { updateAvailable, watchBuildUpdates } from './lib/version'
 
@@ -88,8 +93,16 @@ const scrolled = ref(false)
 const extensionsOpen = ref(false)
 const patternOpen = ref(false)
 const shortlistOpen = ref(false)
+const shortcutsOpen = ref(false)
 const resetConfirmOpen = ref(false)
 const inspectedDomain = ref<DomainResult | null>(null)
+const shareCopied = ref(false)
+
+interface InstallPromptEvent extends Event {
+  prompt: () => Promise<void>
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
+}
+const installPrompt = ref<InstallPromptEvent | null>(null)
 
 // Persisted Shortlist, Recent Searches & Saved Filter Presets (Browser IndexedDB)
 const shortlist = ref<DomainResult[]>([])
@@ -590,6 +603,10 @@ async function triggerScan(allowEmpty = false): Promise<void> {
         },
         onComplete() {
           if (myGen !== scanGen) return
+          // Safety net: ensure no row is ever left stuck in 'checking' once a scan finishes
+          results.value = results.value.map((r) =>
+            r.status === 'checking' ? { ...r, status: 'unknown' } : r,
+          )
           isScanning.value = false
           showStopButton.value = false
           if (stopBtnTimer) {
@@ -672,6 +689,58 @@ function removeShortlist(domain: string): void {
   saveShortlist()
 }
 
+function updateShortlistNote(domain: string, note: string): void {
+  shortlist.value = shortlist.value.map((s) => (s.domain === domain ? { ...s, note } : s))
+  saveShortlist()
+}
+
+function onInspectorUpdated(updated: DomainResult): void {
+  inspectedDomain.value = updated
+  const idx = results.value.findIndex((r) => r.domain === updated.domain)
+  if (idx !== -1) results.value[idx] = updated
+  const sIdx = shortlist.value.findIndex((s) => s.domain === updated.domain)
+  if (sIdx !== -1) {
+    shortlist.value[sIdx] = { ...updated, note: shortlist.value[sIdx].note }
+    saveShortlist()
+  }
+}
+
+async function copyShareSearchLink(): Promise<void> {
+  const url = buildShareUrl(
+    {
+      query: query.value,
+      tlds: selectedTlds.value,
+      vibe: vibe.value,
+      rules: rules.value,
+    },
+    location.href,
+  )
+  try {
+    await navigator.clipboard.writeText(url)
+    shareCopied.value = true
+    window.setTimeout(() => {
+      shareCopied.value = false
+    }, 1800)
+  } catch {
+    /* Clipboard unavailable. */
+  }
+}
+
+async function triggerPwaInstall(): Promise<void> {
+  if (!installPrompt.value) return
+  try {
+    await installPrompt.value.prompt()
+    await installPrompt.value.userChoice
+  } finally {
+    installPrompt.value = null
+  }
+}
+
+function onBeforeInstallPrompt(e: Event): void {
+  e.preventDefault()
+  installPrompt.value = e as InstallPromptEvent
+}
+
 function clearShortlist(): void {
   shortlist.value = []
   saveShortlist()
@@ -712,13 +781,31 @@ function onScroll(): void {
 }
 
 function onGlobalKeydown(e: KeyboardEvent): void {
-  if (
-    e.key === '/' &&
-    document.activeElement?.tagName !== 'INPUT' &&
-    document.activeElement?.tagName !== 'TEXTAREA'
-  ) {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
     searchInputRef.value?.focus()
+    searchInputRef.value?.select()
+    return
+  }
+  const tag = document.activeElement?.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+
+  if (e.key === '/') {
+    e.preventDefault()
+    searchInputRef.value?.focus()
+  } else if (e.key === '?') {
+    e.preventDefault()
+    shortcutsOpen.value = !shortcutsOpen.value
+  } else if (e.key.toLowerCase() === 'p') {
+    e.preventDefault()
+    patternOpen.value = true
+  } else if (e.key.toLowerCase() === 'e') {
+    e.preventDefault()
+    extensionsOpen.value = true
+  } else if (e.key.toLowerCase() === 's') {
+    e.preventDefault()
+    shortlistOpen.value = true
   }
 }
 
@@ -743,6 +830,7 @@ watch(
 onMounted(async () => {
   window.addEventListener('scroll', onScroll, { passive: true })
   window.addEventListener('keydown', onGlobalKeydown)
+  window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt)
   updateWatcher = watchBuildUpdates(() => isScanning.value)
   void refreshExchangeRates()
 
@@ -767,15 +855,26 @@ onMounted(async () => {
     if (ws.locale) setLocale(ws.locale)
     if (ws.currencyMode) setCurrency(ws.currencyMode as CurrencyMode)
   }
+
+  // URL deep link overrides saved workspace cleanly when opening a shared search URL
+  const fromUrl = parseShareUrl(location.href)
+  if (fromUrl) {
+    if (typeof fromUrl.query === 'string') query.value = fromUrl.query
+    if (fromUrl.tlds && fromUrl.tlds.length > 0) selectedTlds.value = fromUrl.tlds
+    if (fromUrl.vibe) vibe.value = fromUrl.vibe
+    if (fromUrl.rules) rules.value = fromUrl.rules
+  }
+
   workspaceHydrated = true
-  if (query.value.trim() || hasAnyRules(rules.value) || vibe.value !== 'any') {
-    void triggerScan()
+  if (fromUrl || query.value.trim() || hasAnyRules(rules.value) || vibe.value !== 'any') {
+    void triggerScan(Boolean(fromUrl))
   }
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', onScroll)
   window.removeEventListener('keydown', onGlobalKeydown)
+  window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt)
   if (debounceTimer) window.clearTimeout(debounceTimer)
   stopScan()
   updateWatcher?.stop()
@@ -817,6 +916,17 @@ onBeforeUnmount(() => {
 
         <!-- Right Controls: Currency, Language, Theme, Shortlist -->
         <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <!-- Native PWA Install button (shown only when browser offers installability) -->
+          <button
+            v-if="installPrompt"
+            type="button"
+            class="hidden md:inline-flex h-9.5 px-3 rounded-full border border-[var(--accent-solar)]/40 bg-[var(--accent-solar)]/10 hover:bg-[var(--accent-solar)]/16 text-[13px] font-semibold text-[var(--accent-solar)] items-center gap-1.5 transition-colors cursor-pointer"
+            @click="triggerPwaInstall"
+          >
+            <Download class="w-3.5 h-3.5" />
+            <span>{{ t.extras.installApp }}</span>
+          </button>
+
           <DropdownMenu
             :model-value="currencyMode"
             :options="currencyOptions"
@@ -1176,17 +1286,29 @@ onBeforeUnmount(() => {
               </p>
             </div>
 
-            <DropdownMenu
-              v-model="sortBy"
-              :options="sortOptions"
-              :label="t.filters.sortBest"
-              align="right"
-              compact
-            >
-              <template #icon>
-                <ArrowUpDown class="w-3.5 h-3.5 text-[var(--ink-muted)]" />
-              </template>
-            </DropdownMenu>
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                class="h-9.5 px-3.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[13px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                @click="copyShareSearchLink"
+              >
+                <Check v-if="shareCopied" class="w-3.5 h-3.5 text-[var(--status-avail-ink)]" />
+                <Share2 v-else class="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+                <span>{{ shareCopied ? t.extras.shareCopied : t.extras.shareLink }}</span>
+              </button>
+
+              <DropdownMenu
+                v-model="sortBy"
+                :options="sortOptions"
+                :label="t.filters.sortBest"
+                align="right"
+                compact
+              >
+                <template #icon>
+                  <ArrowUpDown class="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+                </template>
+              </DropdownMenu>
+            </div>
           </div>
 
           <TransitionGroup
@@ -1295,6 +1417,7 @@ onBeforeUnmount(() => {
       @close="inspectedDomain = null"
       @toggle-save="toggleSave"
       @explore-similar="exploreSimilarFromInspector"
+      @updated="onInspectorUpdated"
     />
 
     <ShortlistDrawer
@@ -1302,6 +1425,7 @@ onBeforeUnmount(() => {
       :items="shortlist"
       @close="shortlistOpen = false"
       @remove="removeShortlist"
+      @update-note="updateShortlistNote"
       @clear-all="clearShortlist"
       @inspect="
         (item) => {
@@ -1310,6 +1434,8 @@ onBeforeUnmount(() => {
         }
       "
     />
+
+    <ShortcutsModal :open="shortcutsOpen" @close="shortcutsOpen = false" />
 
     <ConfirmModal
       :open="resetConfirmOpen"

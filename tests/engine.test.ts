@@ -6,11 +6,17 @@ import {
   matchesRules,
   sanitizeStem,
 } from '../src/engine/patterns'
-import { dnaSimilarity, generateCandidates, scoreCandidate } from '../src/engine/suggest'
+import {
+  dnaSimilarity,
+  findDomainHacks,
+  generateCandidates,
+  scoreCandidate,
+} from '../src/engine/suggest'
 import { enUS } from '../src/i18n/en'
 import { ja } from '../src/i18n/ja'
 import { nl } from '../src/i18n/nl'
 import { convertFromUsd, formatPrice } from '../src/lib/currency'
+import { buildShareUrl, parseShareUrl } from '../src/lib/shareUrl'
 import { extractBuildHash } from '../src/lib/version'
 
 describe('Pattern constraint engine', () => {
@@ -151,5 +157,36 @@ describe('Native localization parity & PWA version hash', () => {
     expect(convertFromUsd(10, 'EUR')).toBeGreaterThan(0)
     expect(formatPrice(10, 'JPY')).not.toContain('.')
     expect(formatPrice(10.44, 'USD')).toContain('10.44')
+  })
+
+  it('detects domain hacks and round-trips shareable search URLs', () => {
+    const hacks = findDomainHacks('kanso')
+    expect(hacks.some((h) => h.stem === 'kan' && h.tld === 'so')).toBe(true)
+    const studioHacks = findDomainHacks('studio')
+    expect(studioHacks.some((h) => h.stem === 'stud' && h.tld === 'io')).toBe(true)
+
+    const url = buildShareUrl(
+      {
+        query: 'solis',
+        tlds: ['com', 'dev', 'nl'],
+        vibe: 'japanese',
+        rules: {
+          ...createEmptyRules(),
+          startsWith: 's',
+          singleWordOnly: true,
+          realWordsOnly: true,
+          dnaMatch: true,
+          positions: [{ id: 'p1', index: 1, value: 's' }],
+        },
+      },
+      'https://example.test/',
+    )
+    const parsed = parseShareUrl(url)
+    expect(parsed?.query).toBe('solis')
+    expect(parsed?.tlds).toEqual(['com', 'dev', 'nl'])
+    expect(parsed?.vibe).toBe('japanese')
+    expect(parsed?.rules?.realWordsOnly).toBe(true)
+    expect(parsed?.rules?.dnaMatch).toBe(true)
+    expect(parsed?.rules?.positions[0]?.value).toBe('s')
   })
 })
