@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: backend/go.mod
+
+      - name: Privacy & credential leak guard
+        run: node scripts/privacy-check.mjs
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Lint & formatting check
+        run: npm run lint
+
+      - name: TypeScript check
+        run: npm run typecheck
+
+      - name: Frontend unit tests
+        run: npm test
+
+      - name: Go vet & race tests
+        working-directory: backend
+        run: |
+          go vet ./...
+          go test -race -v ./...
+
+      - name: Production build
+        run: npm run build

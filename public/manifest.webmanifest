@@ -1,0 +1,31 @@
+{
+  "name": "Solis — Domain Finder",
+  "short_name": "Solis",
+  "description": "Fast, accurate domain availability scanner and creative name finder with live RDAP, WHOIS, and DNS verification.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0D0E11",
+  "theme_color": "#EF6F26",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

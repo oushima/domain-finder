@@ -1,0 +1,1245 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  ArrowUpDown,
+  Coins,
+  Globe,
+  Heart,
+  Languages,
+  Monitor,
+  Moon,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  Sun,
+  Type,
+  X,
+} from '@lucide/vue'
+import BrandMark from './components/BrandMark.vue'
+import DomainInspector from './components/DomainInspector.vue'
+import DomainRow from './components/DomainRow.vue'
+import DropdownMenu, { type DropdownOption } from './components/DropdownMenu.vue'
+import ExactMatchCard from './components/ExactMatchCard.vue'
+import ExtensionsSheet from './components/ExtensionsSheet.vue'
+import HalftoneSun from './components/HalftoneSun.vue'
+import PatternBuilder from './components/PatternBuilder.vue'
+import SegmentedControl from './components/SegmentedControl.vue'
+import ShortlistDrawer from './components/ShortlistDrawer.vue'
+import TopPicksStrip from './components/TopPicksStrip.vue'
+import {
+  countActiveRules,
+  createEmptyRules,
+  extractExplicitTld,
+  hasAnyRules,
+  sanitizeStem,
+  type PatternRules,
+} from './engine/patterns'
+import { runDomainScan, type DomainResult } from './engine/scanner'
+import type { VibeId } from './engine/suggest'
+import { DEFAULT_TLDS } from './engine/tlds'
+import { currentLocale, fmt, LOCALES, setLocale, t, type Locale } from './i18n'
+import {
+  currencyMode,
+  detectedCurrency,
+  getCurrencyFlag,
+  refreshExchangeRates,
+  setCurrency,
+  SUPPORTED_CURRENCIES,
+  type CurrencyMode,
+} from './lib/currency'
+import {
+  deletePresetDb,
+  listPresetsDb,
+  loadRecentDb,
+  loadShortlistDb,
+  loadWorkspaceState,
+  savePresetDb,
+  saveRecentDb,
+  saveShortlistDb,
+  saveWorkspaceState,
+  type FilterPreset,
+} from './lib/db'
+import { MOTION, pressSpring, springTo } from './lib/motion'
+import { resolvedTheme, setTheme, themeMode, type ThemeMode } from './lib/theme'
+import { updateAvailable, watchBuildUpdates } from './lib/version'
+
+// Core Search & Filter State
+const query = ref('')
+const selectedTlds = ref<string[]>([...DEFAULT_TLDS])
+const rules = ref<PatternRules>(createEmptyRules())
+const vibe = ref<VibeId>('any')
+const availabilityFilter = ref<'all' | 'available' | 'taken'>('all')
+const sortBy = ref<'best' | 'shortest' | 'price'>('best')
+
+// Live Scan State
+const results = ref<DomainResult[]>([])
+const lastTopPicks = ref<DomainResult[]>([])
+const isScanning = ref(false)
+const showStopButton = ref(false)
+const hasSearched = ref(false)
+const searchFocused = ref(false)
+const scrolled = ref(false)
+
+// Overlays & Sheets
+const extensionsOpen = ref(false)
+const patternOpen = ref(false)
+const shortlistOpen = ref(false)
+const inspectedDomain = ref<DomainResult | null>(null)
+
+// Persisted Shortlist, Recent Searches & Saved Filter Presets (Browser IndexedDB)
+const shortlist = ref<DomainResult[]>([])
+const recentQueries = ref<string[]>([])
+const savedPresets = ref<FilterPreset[]>([])
+let workspaceHydrated = false
+
+// DOM refs for Motion v15
+const searchInputRef = ref<HTMLInputElement | null>(null)
+const searchBoxRef = ref<HTMLFormElement | null>(null)
+const scanRibbonRef = ref<HTMLDivElement | null>(null)
+
+let activeAbort: AbortController | null = null
+let scanGen = 0
+let debounceTimer: number | null = null
+let stopBtnTimer: number | null = null
+let updateWatcher: ReturnType<typeof watchBuildUpdates> | null = null
+
+const savedSet = computed(() => new Set(shortlist.value.map((i) => i.domain)))
+
+const activePatternCount = computed(() => countActiveRules(rules.value))
+
+const doneCount = computed(() => results.value.filter((r) => r.status !== 'checking').length)
+const availableCount = computed(() => results.value.filter((r) => r.status === 'available').length)
+const takenCount = computed(() => results.value.filter((r) => r.status === 'taken').length)
+
+const exactResult = computed<DomainResult | null>(() => {
+  const stem = sanitizeStem(query.value)
+  if (!stem || query.value.includes(',')) return null
+  const explicitTld = extractExplicitTld(query.value)
+  const targetTld = explicitTld ?? selectedTlds.value[0] ?? 'com'
+  return (
+    results.value.find((r) => r.stem === stem && r.tld === targetTld) ??
+    results.value.find((r) => r.isExact) ??
+    null
+  )
+})
+
+const similarAvailable = computed<DomainResult[]>(() => {
+  const exact = exactResult.value
+  return results.value
+    .filter((r) => r.status === 'available' && (!exact || r.domain !== exact.domain))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 6)
+})
+
+const topPicks = computed<DomainResult[]>(() => {
+  const exact = exactResult.value
+  const fresh = results.value
+    .filter((r) => r.status === 'available' && (!exact || r.domain !== exact.domain))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+  if (fresh.length > 0) return fresh
+  // Keep previous top picks smoothly during rapid typing so the page never collapses/jumps
+  return isScanning.value ? lastTopPicks.value : []
+})
+
+watch(topPicks, (val) => {
+  if (val.length > 0 && !isScanning.value) {
+    lastTopPicks.value = val
+  } else if (val.length > 0) {
+    lastTopPicks.value = val
+  }
+})
+
+const filteredResults = computed<DomainResult[]>(() => {
+  let list = results.value.slice()
+  if (availabilityFilter.value === 'available') {
+    list = list.filter((r) => r.status === 'available' || r.status === 'checking')
+  } else if (availabilityFilter.value === 'taken') {
+    list = list.filter((r) => r.status === 'taken')
+  }
+
+  list.sort((a, b) => {
+    if (sortBy.value === 'shortest') {
+      const diff = a.stem.length - b.stem.length
+      if (diff !== 0) return diff
+      return b.score - a.score
+    }
+    if (sortBy.value === 'price') {
+      const diff = a.wholesaleUsd - b.wholesaleUsd
+      if (diff !== 0) return diff
+      return b.score - a.score
+    }
+    // Default 'best': available first, then exact, then highest brandability score
+    const statusWeight = (s: DomainResult['status']) =>
+      s === 'available' ? 3 : s === 'checking' ? 2 : s === 'taken' ? 1 : 0
+    const sw = statusWeight(b.status) - statusWeight(a.status)
+    if (sw !== 0) return sw
+    if (a.isExact !== b.isExact) return a.isExact ? -1 : 1
+    return b.score - a.score
+  })
+  return list
+})
+
+const tldSummaryLabel = computed(() => {
+  if (selectedTlds.value.length <= 2) {
+    return selectedTlds.value.map((e) => `.${e}`).join(' ')
+  }
+  return `.${selectedTlds.value[0]} .${selectedTlds.value[1]} +${selectedTlds.value.length - 2}`
+})
+
+interface ActiveChip {
+  id: string
+  label: string
+  remove: () => void
+}
+
+const activeRuleChips = computed<ActiveChip[]>(() => {
+  const chips: ActiveChip[] = []
+  const r = rules.value
+  r.contains.forEach((v, idx) => {
+    chips.push({
+      id: `contains-${idx}-${v}`,
+      label: fmt(t.value.patterns.chipContains, { v }),
+      remove: () => {
+        rules.value.contains = rules.value.contains.filter((_, i) => i !== idx)
+        triggerScan()
+      },
+    })
+  })
+  r.excludes.forEach((v, idx) => {
+    chips.push({
+      id: `excludes-${idx}-${v}`,
+      label: fmt(t.value.patterns.chipExcludes, { v }),
+      remove: () => {
+        rules.value.excludes = rules.value.excludes.filter((_, i) => i !== idx)
+        triggerScan()
+      },
+    })
+  })
+  if (r.startsWith) {
+    chips.push({
+      id: `starts-${r.startsWith}`,
+      label: fmt(t.value.patterns.chipStarts, { v: r.startsWith }),
+      remove: () => {
+        rules.value.startsWith = ''
+        triggerScan()
+      },
+    })
+  }
+  if (r.endsWith) {
+    chips.push({
+      id: `ends-${r.endsWith}`,
+      label: fmt(t.value.patterns.chipEnds, { v: r.endsWith }),
+      remove: () => {
+        rules.value.endsWith = ''
+        triggerScan()
+      },
+    })
+  }
+  r.positions.forEach((p) => {
+    chips.push({
+      id: `pos-${p.id}`,
+      label:
+        p.index > 0
+          ? fmt(t.value.patterns.chipPos, { n: p.index, v: p.value })
+          : fmt(t.value.patterns.chipPosEnd, { n: Math.abs(p.index), v: p.value }),
+      remove: () => {
+        rules.value.positions = rules.value.positions.filter((x) => x.id !== p.id)
+        triggerScan()
+      },
+    })
+  })
+  if (r.minLength > 0 || r.maxLength > 0) {
+    chips.push({
+      id: 'len',
+      label: fmt(t.value.patterns.chipLen, {
+        min: r.minLength || 1,
+        max: r.maxLength || '∞',
+      }),
+      remove: () => {
+        rules.value.minLength = 0
+        rules.value.maxLength = 0
+        triggerScan()
+      },
+    })
+  }
+  if (r.wildcard) {
+    chips.push({
+      id: `mask-${r.wildcard}`,
+      label: fmt(t.value.patterns.chipMask, { v: r.wildcard }),
+      remove: () => {
+        rules.value.wildcard = ''
+        triggerScan()
+      },
+    })
+  }
+  if (r.lettersOnly) {
+    chips.push({
+      id: 'letters',
+      label: t.value.patterns.chipLetters,
+      remove: () => {
+        rules.value.lettersOnly = false
+        triggerScan()
+      },
+    })
+  }
+  if (r.pronounceableOnly) {
+    chips.push({
+      id: 'pronounce',
+      label: t.value.patterns.chipPronounceable,
+      remove: () => {
+        rules.value.pronounceableOnly = false
+        triggerScan()
+      },
+    })
+  }
+  if (r.realWordsOnly) {
+    chips.push({
+      id: 'real-words',
+      label: t.value.patterns.chipRealWords,
+      remove: () => {
+        rules.value.realWordsOnly = false
+        triggerScan()
+      },
+    })
+  }
+  if (r.dnaMatch) {
+    chips.push({
+      id: 'dna-match',
+      label: t.value.patterns.chipDna,
+      remove: () => {
+        rules.value.dnaMatch = false
+        triggerScan()
+      },
+    })
+  }
+  return chips
+})
+
+const availabilitySegments = computed(() => [
+  {
+    value: 'all',
+    label: t.value.filters.availabilityAll,
+    count: results.value.length || undefined,
+  },
+  {
+    value: 'available',
+    label: t.value.filters.availabilityAvailable,
+    count: results.value.length > 0 ? availableCount.value : undefined,
+  },
+  {
+    value: 'taken',
+    label: t.value.filters.availabilityTaken,
+    count: results.value.length > 0 ? takenCount.value : undefined,
+  },
+])
+
+const vibeOptions = computed<DropdownOption[]>(() => [
+  { value: 'any', label: t.value.vibes.any },
+  { value: 'japanese', label: t.value.vibes.japanese, flag: 'JP', meta: 'CVCV' },
+  { value: 'dutch', label: t.value.vibes.dutch, flag: 'NL', meta: 'NL' },
+  { value: 'blend', label: t.value.vibes.blend, meta: 'Mix' },
+  { value: 'solar', label: t.value.vibes.solar },
+  { value: 'minimal', label: t.value.vibes.minimal },
+  { value: 'tech', label: t.value.vibes.tech },
+  { value: 'nature', label: t.value.vibes.nature },
+  { value: 'craft', label: t.value.vibes.craft },
+  { value: 'playful', label: t.value.vibes.playful },
+])
+
+const sortOptions = computed<DropdownOption[]>(() => [
+  { value: 'best', label: t.value.filters.sortBest },
+  { value: 'shortest', label: t.value.filters.sortShortest },
+  { value: 'price', label: t.value.filters.sortPrice },
+])
+
+const themeOptions = computed<DropdownOption[]>(() => [
+  { value: 'auto', label: t.value.theme.auto },
+  { value: 'light', label: t.value.theme.light },
+  { value: 'dark', label: t.value.theme.dark },
+])
+
+const LOCALE_FLAGS: Record<Locale, 'US' | 'NL' | 'JP'> = {
+  'en-US': 'US',
+  nl: 'NL',
+  ja: 'JP',
+}
+
+const languageOptions: DropdownOption[] = LOCALES.map((l) => ({
+  value: l.code,
+  label: l.label,
+  meta: l.short,
+  flag: LOCALE_FLAGS[l.code],
+}))
+
+const currencyOptions = computed<DropdownOption[]>(() => [
+  {
+    value: 'auto',
+    label: fmt(t.value.currency.auto, { code: detectedCurrency.value }),
+    meta: detectedCurrency.value,
+    flag: getCurrencyFlag(detectedCurrency.value),
+    keywords:
+      'auto automatic browser default ' +
+      (SUPPORTED_CURRENCIES.find((c) => c.code === detectedCurrency.value)?.countries ?? ''),
+  },
+  ...SUPPORTED_CURRENCIES.map((c) => ({
+    value: c.code,
+    label: `${c.code} (${c.symbol})`,
+    meta: c.name,
+    flag: c.flag,
+    keywords: `${c.countries} ${c.symbol}`,
+  })),
+])
+
+const quickExamples = ['solis', 'lumen.dev', 'kanso', 'velox.ai']
+
+function saveShortlist(): void {
+  void saveShortlistDb(shortlist.value)
+}
+
+function pushRecent(q: string): void {
+  const clean = q.trim()
+  if (!clean || clean.length > 48) return
+  recentQueries.value = [clean, ...recentQueries.value.filter((x) => x !== clean)].slice(0, 5)
+  void saveRecentDb(recentQueries.value)
+}
+
+function persistWorkspace(): void {
+  if (!workspaceHydrated) return
+  void saveWorkspaceState({
+    query: query.value,
+    selectedTlds: selectedTlds.value,
+    rules: rules.value,
+    vibe: vibe.value,
+    availabilityFilter: availabilityFilter.value,
+    sortBy: sortBy.value,
+  })
+}
+
+async function handleSavePreset(name: string, presetRules: PatternRules): Promise<void> {
+  const preset: FilterPreset = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    name,
+    createdAt: Date.now(),
+    selectedTlds: [...selectedTlds.value],
+    rules: presetRules,
+    vibe: vibe.value,
+  }
+  await savePresetDb(preset)
+  savedPresets.value = [preset, ...savedPresets.value]
+}
+
+function handleLoadPreset(preset: FilterPreset): void {
+  selectedTlds.value = [...preset.selectedTlds]
+  rules.value = {
+    ...createEmptyRules(),
+    ...preset.rules,
+    contains: [...preset.rules.contains],
+    excludes: [...preset.rules.excludes],
+    positions: preset.rules.positions.map((p) => ({ ...p })),
+  }
+  vibe.value = preset.vibe
+  persistWorkspace()
+  void triggerScan()
+}
+
+async function handleDeletePreset(id: string): Promise<void> {
+  await deletePresetDb(id)
+  savedPresets.value = savedPresets.value.filter((p) => p.id !== id)
+}
+
+function stopScan(): void {
+  activeAbort?.abort()
+  activeAbort = null
+  isScanning.value = false
+  showStopButton.value = false
+  if (stopBtnTimer) {
+    window.clearTimeout(stopBtnTimer)
+    stopBtnTimer = null
+  }
+  updateWatcher?.notifyIdle()
+}
+
+async function triggerScan(allowEmpty = false): Promise<void> {
+  const q = query.value.trim()
+  const hasRules = hasAnyRules(rules.value)
+  if (!allowEmpty && !q && !hasRules && vibe.value === 'any') {
+    stopScan()
+    hasSearched.value = false
+    results.value = []
+    lastTopPicks.value = []
+    return
+  }
+
+  // Auto-include explicit TLD if typed directly in search (e.g. solis.nl)
+  const explicitTld = extractExplicitTld(q)
+  if (explicitTld && !selectedTlds.value.includes(explicitTld)) {
+    selectedTlds.value = [explicitTld, ...selectedTlds.value]
+  }
+
+  activeAbort?.abort()
+  const controller = new AbortController()
+  activeAbort = controller
+  const myGen = ++scanGen
+
+  isScanning.value = true
+  hasSearched.value = true
+  if (stopBtnTimer) window.clearTimeout(stopBtnTimer)
+  stopBtnTimer = window.setTimeout(() => {
+    if (isScanning.value && myGen === scanGen) showStopButton.value = true
+  }, 650)
+  if (q) pushRecent(q)
+
+  try {
+    await runDomainScan(
+      {
+        query: q,
+        tlds: selectedTlds.value,
+        vibe: vibe.value,
+        rules: rules.value,
+        limit: 22,
+      },
+      controller.signal,
+      {
+        onInit(placeholders) {
+          if (myGen !== scanGen) return
+          // Preserve already-verified statuses from existing rows so rapid typing never flashes
+          const prevByDomain = new Map(results.value.map((r) => [r.domain, r]))
+          results.value = placeholders.map((p) => {
+            if (p.status !== 'checking') return p
+            const prev = prevByDomain.get(p.domain)
+            if (prev && prev.status !== 'checking') {
+              return {
+                ...p,
+                status: prev.status,
+                source: prev.source,
+                confidence: prev.confidence,
+                registrar: prev.registrar,
+                createdAt: prev.createdAt,
+                expiresAt: prev.expiresAt,
+                nameservers: prev.nameservers,
+                dnsRecords: prev.dnsRecords,
+                latencyMs: prev.latencyMs,
+              }
+            }
+            return p
+          })
+        },
+        onUpdate(updated) {
+          if (myGen !== scanGen) return
+          const idx = results.value.findIndex((r) => r.domain === updated.domain)
+          if (idx !== -1) {
+            results.value[idx] = updated
+          } else {
+            results.value.push(updated)
+          }
+          if (inspectedDomain.value?.domain === updated.domain) {
+            inspectedDomain.value = updated
+          }
+        },
+        onComplete() {
+          if (myGen !== scanGen) return
+          isScanning.value = false
+          showStopButton.value = false
+          if (stopBtnTimer) {
+            window.clearTimeout(stopBtnTimer)
+            stopBtnTimer = null
+          }
+          updateWatcher?.notifyIdle()
+        },
+      },
+    )
+  } finally {
+    if (myGen === scanGen) {
+      isScanning.value = false
+      showStopButton.value = false
+    }
+  }
+}
+
+function scheduleLiveScan(): void {
+  if (debounceTimer) window.clearTimeout(debounceTimer)
+  debounceTimer = window.setTimeout(() => {
+    void triggerScan()
+  }, 320)
+}
+
+function onSubmitSearch(): void {
+  if (debounceTimer) window.clearTimeout(debounceTimer)
+  void triggerScan(true)
+}
+
+function clearSearch(): void {
+  query.value = ''
+  if (!hasAnyRules(rules.value)) {
+    stopScan()
+    hasSearched.value = false
+    results.value = []
+  } else {
+    void triggerScan()
+  }
+  searchInputRef.value?.focus()
+}
+
+function applyExample(example: string): void {
+  query.value = example
+  void triggerScan()
+}
+
+function toggleSingleWords(): void {
+  rules.value.singleWordOnly = !rules.value.singleWordOnly
+  void triggerScan()
+}
+
+function onApplyPatternRules(nextRules: PatternRules): void {
+  rules.value = nextRules
+  void triggerScan()
+}
+
+function onUpdateTlds(next: string[]): void {
+  selectedTlds.value = next
+  void triggerScan(true)
+}
+
+function onSelectVibe(val: string): void {
+  vibe.value = val as VibeId
+  void triggerScan(true)
+}
+
+function clearAllPatternRules(): void {
+  rules.value = createEmptyRules()
+  if (query.value.trim() || vibe.value !== 'any') {
+    void triggerScan()
+  } else {
+    stopScan()
+    hasSearched.value = false
+    results.value = []
+  }
+}
+
+function toggleSave(item: DomainResult): void {
+  const exists = shortlist.value.some((s) => s.domain === item.domain)
+  if (exists) {
+    shortlist.value = shortlist.value.filter((s) => s.domain !== item.domain)
+  } else {
+    shortlist.value = [item, ...shortlist.value]
+  }
+  saveShortlist()
+}
+
+function removeShortlist(domain: string): void {
+  shortlist.value = shortlist.value.filter((s) => s.domain !== domain)
+  saveShortlist()
+}
+
+function clearShortlist(): void {
+  shortlist.value = []
+  saveShortlist()
+}
+
+function exploreSimilarFromInspector(stem: string): void {
+  inspectedDomain.value = null
+  query.value = stem
+  void triggerScan()
+}
+
+// Motion focus & scan ribbon animations
+watch(searchFocused, (focused) => {
+  if (!searchBoxRef.value) return
+  springTo(
+    searchBoxRef.value,
+    {
+      scale: focused ? 1.006 : 1,
+      boxShadow: focused
+        ? '0 0 0 3px var(--accent-glow), 0 14px 36px -12px rgb(239 111 38 / 0.22)'
+        : '0 2px 10px -4px rgb(0 0 0 / 0.06)',
+    },
+    MOTION.snappy,
+  )
+})
+
+watch(isScanning, (scanning) => {
+  if (!scanRibbonRef.value) return
+  springTo(
+    scanRibbonRef.value,
+    { scaleY: scanning ? 1 : 0, opacity: scanning ? 1 : 0 },
+    MOTION.snappy,
+  )
+})
+
+function onScroll(): void {
+  scrolled.value = window.scrollY > 12
+}
+
+function onGlobalKeydown(e: KeyboardEvent): void {
+  if (
+    e.key === '/' &&
+    document.activeElement?.tagName !== 'INPUT' &&
+    document.activeElement?.tagName !== 'TEXTAREA'
+  ) {
+    e.preventDefault()
+    searchInputRef.value?.focus()
+  }
+}
+
+watch(
+  [query, selectedTlds, rules, vibe, availabilityFilter, sortBy],
+  () => {
+    persistWorkspace()
+  },
+  { deep: true },
+)
+
+onMounted(async () => {
+  window.addEventListener('scroll', onScroll, { passive: true })
+  window.addEventListener('keydown', onGlobalKeydown)
+  updateWatcher = watchBuildUpdates(() => isScanning.value)
+  void refreshExchangeRates()
+
+  // Hydrate persistent browser IndexedDB state
+  const [ws, sl, rec, presets] = await Promise.all([
+    loadWorkspaceState(),
+    loadShortlistDb(),
+    loadRecentDb(),
+    listPresetsDb(),
+  ])
+  shortlist.value = sl
+  recentQueries.value = rec
+  savedPresets.value = presets
+  if (ws) {
+    selectedTlds.value = ws.selectedTlds
+    rules.value = ws.rules
+    vibe.value = ws.vibe
+    availabilityFilter.value = ws.availabilityFilter
+    sortBy.value = ws.sortBy
+    query.value = ws.query
+  }
+  workspaceHydrated = true
+  if (query.value.trim() || hasAnyRules(rules.value) || vibe.value !== 'any') {
+    void triggerScan()
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('scroll', onScroll)
+  window.removeEventListener('keydown', onGlobalKeydown)
+  if (debounceTimer) window.clearTimeout(debounceTimer)
+  stopScan()
+  updateWatcher?.stop()
+})
+</script>
+
+<template>
+  <div class="min-h-dvh flex flex-col relative overflow-x-clip">
+    <!-- Sticky Header -->
+    <header
+      class="sticky top-0 z-30 transition-all duration-200 pt-[env(safe-area-inset-top)]"
+      :class="
+        scrolled
+          ? 'liquid-glass border-x-0 border-t-0 rounded-none'
+          : 'bg-transparent border-b border-transparent'
+      "
+    >
+      <div class="max-w-[960px] mx-auto h-15 px-4 sm:px-6 flex items-center justify-between gap-3">
+        <!-- Brand & Halftone Specimen Badge -->
+        <button
+          type="button"
+          class="flex items-center gap-2.5 min-w-0 cursor-pointer group"
+          @click="clearSearch"
+        >
+          <BrandMark :size="30" :scanning="isScanning" />
+          <div class="flex items-baseline gap-2 min-w-0">
+            <span class="text-lg font-extrabold tracking-tight text-[var(--ink-primary)]">
+              {{ t.app.name }}
+            </span>
+            <span class="hidden sm:inline text-sm font-medium text-[var(--ink-muted)]">
+              {{ t.app.tagline }}
+            </span>
+          </div>
+        </button>
+
+        <!-- Right Controls: Currency, Language, Theme, Shortlist -->
+        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <DropdownMenu
+            :model-value="currencyMode"
+            :options="currencyOptions"
+            :label="t.currency.label"
+            align="right"
+            compact
+            searchable
+            :search-placeholder="t.currency.searchPlaceholder"
+            @update:model-value="(val) => setCurrency(val as CurrencyMode)"
+          >
+            <template #icon>
+              <Coins class="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+            </template>
+          </DropdownMenu>
+
+          <DropdownMenu
+            :model-value="currentLocale"
+            :options="languageOptions"
+            :label="t.language.label"
+            align="right"
+            compact
+            @update:model-value="(val) => setLocale(val as Locale)"
+          >
+            <template #icon>
+              <Languages class="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+            </template>
+          </DropdownMenu>
+
+          <DropdownMenu
+            :model-value="themeMode"
+            :options="themeOptions"
+            :label="t.theme.label"
+            align="right"
+            compact
+            hide-label-on-mobile
+            @update:model-value="(val) => setTheme(val as ThemeMode)"
+          >
+            <template #icon>
+              <Monitor v-if="themeMode === 'auto'" class="w-4 h-4 text-[var(--ink-secondary)]" />
+              <Sun
+                v-else-if="resolvedTheme === 'light'"
+                class="w-4 h-4 text-[var(--accent-solar)]"
+              />
+              <Moon v-else class="w-4 h-4 text-[var(--accent-sun)]" />
+            </template>
+          </DropdownMenu>
+
+          <button
+            type="button"
+            class="relative h-9.5 px-3.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[13px] font-semibold text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            :aria-label="t.shortlist.title"
+            @click="shortlistOpen = true"
+          >
+            <Heart
+              class="w-3.5 h-3.5"
+              :class="
+                shortlist.length > 0
+                  ? 'fill-[var(--accent-solar)] text-[var(--accent-solar)]'
+                  : 'text-[var(--ink-secondary)]'
+              "
+            />
+            <span class="hidden sm:inline">{{ t.shortlist.title }}</span>
+            <span
+              v-if="shortlist.length > 0"
+              class="font-mono text-[11px] tabular-nums text-[var(--accent-solar)]"
+            >
+              {{ shortlist.length }}
+            </span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- PWA Update Notification Pill (when a new build is detected mid-scan) -->
+    <div
+      v-if="updateAvailable"
+      class="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 liquid-glass rounded-full pl-4 pr-2 py-1.5 flex items-center gap-3"
+    >
+      <span class="text-xs font-medium text-[var(--ink-primary)]">{{ t.app.updateReady }}</span>
+      <button
+        type="button"
+        class="h-8 px-3 rounded-full bg-[var(--accent-solar)] text-[var(--ink-on-accent)] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+        @click="updateWatcher?.applyNow()"
+      >
+        <RefreshCw class="w-3 h-3" />
+        {{ t.app.updateAction }}
+      </button>
+    </div>
+
+    <!-- Main Column -->
+    <main
+      class="flex-1 relative max-w-[960px] w-full mx-auto px-4 sm:px-6 pb-[calc(44px+env(safe-area-inset-bottom))]"
+    >
+      <!-- Animated Halftone Sun Hero Canvas -->
+      <HalftoneSun :scanning="isScanning" :focused="searchFocused" :compact="hasSearched" />
+
+      <!-- Hero Copy (smooth grid-row morph when results appear) -->
+      <section
+        class="relative transition-[padding] duration-300 ease-out"
+        :class="hasSearched ? 'pt-4 sm:pt-6 pb-4' : 'pt-10 sm:pt-18 pb-6 sm:pb-8'"
+      >
+        <div class="hero-collapse mb-7 sm:mb-9" :data-collapsed="hasSearched">
+          <div>
+            <div class="text-center max-w-[650px] mx-auto space-y-3">
+              <h1
+                class="text-3xl sm:text-5xl font-extrabold tracking-[-0.035em] leading-[1.08] text-[var(--ink-primary)]"
+              >
+                {{ t.app.heroTitle }}
+              </h1>
+              <p class="text-sm sm:text-base text-[var(--ink-secondary)] leading-relaxed">
+                {{ t.app.heroSubtitle }}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Hero Search Studio Bar -->
+        <form
+          ref="searchBoxRef"
+          class="relative h-[58px] sm:h-[64px] rounded-[20px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] flex items-center gap-2 pl-4 pr-2 overflow-hidden transition-colors"
+          :class="searchFocused ? 'border-[var(--border-focus)]' : ''"
+          @submit.prevent="onSubmitSearch"
+        >
+          <Search
+            class="w-5 h-5 shrink-0 transition-colors duration-200"
+            :class="searchFocused ? 'text-[var(--accent-solar)]' : 'text-[var(--ink-muted)]'"
+          />
+
+          <input
+            ref="searchInputRef"
+            v-model="query"
+            type="text"
+            autocapitalize="off"
+            autocomplete="off"
+            spellcheck="false"
+            :placeholder="t.search.placeholder"
+            class="flex-1 min-w-0 h-full bg-transparent text-base sm:text-lg font-semibold tracking-[-0.01em] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] placeholder:font-normal focus:outline-none"
+            @focus="searchFocused = true"
+            @blur="searchFocused = false"
+            @input="scheduleLiveScan"
+          />
+
+          <button
+            v-if="query"
+            type="button"
+            class="w-10 h-10 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer shrink-0"
+            :aria-label="t.search.clear"
+            @click="clearSearch"
+          >
+            <X class="w-4 h-4" />
+          </button>
+
+          <button
+            :type="showStopButton ? 'button' : 'submit'"
+            class="h-11 min-w-[88px] px-4 rounded-[14px] text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-[background-color,color,border-color,opacity] duration-200 cursor-pointer shrink-0 border"
+            :class="
+              showStopButton
+                ? 'bg-[var(--bg-muted)] border-[var(--border-strong)] text-[var(--ink-primary)] hover:bg-[var(--bg-hover)]'
+                : 'bg-[var(--accent-solar)] border-transparent text-[var(--ink-on-accent)] hover:opacity-92'
+            "
+            @click="showStopButton ? stopScan() : undefined"
+            @pointerdown="pressSpring($event.currentTarget as HTMLElement, true)"
+            @pointerup="pressSpring($event.currentTarget as HTMLElement, false)"
+            @pointerleave="pressSpring($event.currentTarget as HTMLElement, false)"
+          >
+            <Square
+              v-if="showStopButton"
+              class="w-3.5 h-3.5 fill-current text-[var(--accent-solar)] shrink-0"
+            />
+            <span>{{ showStopButton ? t.search.stop : t.search.button }}</span>
+          </button>
+
+          <!-- Embedded Animated Halftone Scan Ribbon -->
+          <div
+            ref="scanRibbonRef"
+            aria-hidden="true"
+            class="pointer-events-none absolute inset-x-0 bottom-0 h-[3.5px] halftone-scan-ribbon origin-bottom opacity-0 scale-y-0"
+          />
+        </form>
+
+        <!-- Single-Row Progressive Disclosure Filter Bar (uniform 42px height & 14px text) -->
+        <div class="mt-3.5 flex flex-wrap items-center gap-2 py-1">
+          <!-- Extensions Trigger -->
+          <button
+            type="button"
+            class="h-[42px] px-4 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-sm font-medium text-[var(--ink-primary)] inline-flex items-center gap-2 shrink-0 transition-colors cursor-pointer"
+            @click="extensionsOpen = true"
+          >
+            <Globe class="w-4 h-4 text-[var(--accent-solar)]" />
+            <span class="font-mono font-semibold text-[13px]">{{ tldSummaryLabel }}</span>
+          </button>
+
+          <!-- Pattern & Letters Builder Trigger -->
+          <button
+            type="button"
+            class="h-[42px] px-4 rounded-full border text-sm font-medium inline-flex items-center gap-2 shrink-0 transition-colors cursor-pointer"
+            :class="
+              activePatternCount > 0
+                ? 'bg-[var(--accent-solar)]/12 border-[var(--accent-solar)]/50 text-[var(--ink-primary)] font-semibold'
+                : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
+            "
+            @click="patternOpen = true"
+          >
+            <SlidersHorizontal class="w-4 h-4 text-[var(--accent-solar)]" />
+            <span>{{ t.filters.pattern }}</span>
+            <span
+              v-if="activePatternCount > 0"
+              class="min-w-[20px] h-5 px-1.5 rounded-full bg-[var(--accent-solar)] text-[var(--ink-on-accent)] font-mono text-xs font-bold inline-flex items-center justify-center tabular-nums"
+            >
+              {{ activePatternCount }}
+            </span>
+          </button>
+
+          <!-- Single Words Only Instant Toggle -->
+          <button
+            type="button"
+            role="switch"
+            :aria-checked="rules.singleWordOnly"
+            :title="t.filters.singleWordsHint"
+            class="h-[42px] px-4 rounded-full border text-sm font-medium inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+            :class="
+              rules.singleWordOnly
+                ? 'bg-[var(--accent-solar)]/12 border-[var(--accent-solar)]/55 text-[var(--ink-primary)] font-semibold'
+                : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)]'
+            "
+            @click="toggleSingleWords"
+          >
+            <Type
+              class="w-4 h-4"
+              :class="
+                rules.singleWordOnly ? 'text-[var(--accent-solar)]' : 'text-[var(--ink-muted)]'
+              "
+            />
+            <span>{{ t.filters.singleWords }}</span>
+          </button>
+
+          <!-- Availability Physics Segmented Control -->
+          <SegmentedControl v-model="availabilityFilter" :items="availabilitySegments" />
+
+          <!-- Vibe / Tone Selector -->
+          <DropdownMenu
+            :model-value="vibe"
+            :options="vibeOptions"
+            :label="t.filters.vibe"
+            align="right"
+            @update:model-value="onSelectVibe"
+          >
+            <template #icon>
+              <Sparkles class="w-4 h-4 text-[var(--accent-solar)]" />
+            </template>
+          </DropdownMenu>
+        </div>
+
+        <!-- Active Pattern Chips Row (Conditional) -->
+        <div v-if="activeRuleChips.length > 0" class="mt-2.5 flex flex-wrap items-center gap-1.5">
+          <button
+            v-for="chip in activeRuleChips"
+            :key="chip.id"
+            type="button"
+            class="h-8 px-3 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-xs font-mono text-[var(--ink-primary)] inline-flex items-center gap-1.5 hover:border-[var(--accent-solar)] transition-colors cursor-pointer"
+            @click="chip.remove()"
+          >
+            <span>{{ chip.label }}</span>
+            <X class="w-3 h-3 text-[var(--ink-muted)]" />
+          </button>
+          <button
+            type="button"
+            class="h-8 px-2.5 text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--accent-solar)] transition-colors cursor-pointer"
+            @click="clearAllPatternRules"
+          >
+            {{ t.filters.clearAll }}
+          </button>
+        </div>
+
+        <!-- Quick Examples & Recent Searches (Empty State only) -->
+        <div
+          v-if="!hasSearched"
+          class="mt-5 flex flex-wrap items-center justify-center gap-2 text-sm text-[var(--ink-muted)]"
+        >
+          <span>{{ t.search.tryExamples }}</span>
+          <button
+            v-for="ex in quickExamples"
+            :key="ex"
+            type="button"
+            class="h-9 px-3.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-solar)]/50 font-mono text-[13px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
+            @click="applyExample(ex)"
+          >
+            {{ ex }}
+          </button>
+          <template v-if="recentQueries.length > 0">
+            <span class="mx-1 text-[var(--border-strong)]">|</span>
+            <span>{{ t.search.recentTitle }}:</span>
+            <button
+              v-for="rec in recentQueries.slice(0, 3)"
+              :key="rec"
+              type="button"
+              class="h-9 px-3.5 rounded-full bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] font-mono text-[13px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
+              @click="applyExample(rec)"
+            >
+              {{ rec }}
+            </button>
+          </template>
+        </div>
+      </section>
+
+      <!-- Live Results Stage -->
+      <div v-if="hasSearched" class="relative space-y-6">
+        <!-- Zone 1: Exact Match Spotlight -->
+        <ExactMatchCard
+          v-if="exactResult"
+          :result="exactResult"
+          :similar-available="similarAvailable"
+          :saved-domains="savedSet"
+          @toggle-save="toggleSave"
+          @inspect="(item) => (inspectedDomain = item)"
+        />
+
+        <!-- Zone 2: Top Ranked Available Picks -->
+        <TopPicksStrip
+          v-if="topPicks.length > 0"
+          :picks="topPicks"
+          :saved-domains="savedSet"
+          @toggle-save="toggleSave"
+          @inspect="(item) => (inspectedDomain = item)"
+        />
+
+        <!-- Zone 3: Full Single-Column Registrar-Grade Results List -->
+        <section class="space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p
+                class="font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--accent-solar)]"
+              >
+                {{ t.results.allResultsEyebrow }}
+              </p>
+              <p class="text-xs font-medium text-[var(--ink-secondary)] tabular-nums mt-0.5">
+                <template v-if="isScanning">
+                  {{ fmt(t.search.scanningProgress, { done: doneCount, total: results.length }) }}
+                </template>
+                <template v-else>
+                  {{ fmt(t.results.availableCount, { avail: availableCount, checked: doneCount }) }}
+                </template>
+              </p>
+            </div>
+
+            <DropdownMenu
+              v-model="sortBy"
+              :options="sortOptions"
+              :label="t.filters.sortBest"
+              align="right"
+              compact
+            >
+              <template #icon>
+                <ArrowUpDown class="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+              </template>
+            </DropdownMenu>
+          </div>
+
+          <TransitionGroup
+            v-if="filteredResults.length > 0"
+            name="row-morph"
+            tag="div"
+            class="relative rounded-[20px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] overflow-hidden"
+          >
+            <DomainRow
+              v-for="(item, idx) in filteredResults"
+              :key="item.domain"
+              :item="item"
+              :index="idx"
+              :saved="savedSet.has(item.domain)"
+              @toggle-save="toggleSave"
+              @inspect="(it) => (inspectedDomain = it)"
+            />
+          </TransitionGroup>
+
+          <div
+            v-else-if="!isScanning"
+            class="p-10 rounded-[20px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-center space-y-2"
+          >
+            <p class="text-base font-bold text-[var(--ink-primary)]">
+              {{ t.results.noMatchTitle }}
+            </p>
+            <p class="text-sm text-[var(--ink-secondary)] max-w-md mx-auto">
+              {{ t.results.noMatchSubtitle }}
+            </p>
+          </div>
+        </section>
+      </div>
+
+      <!-- Calm Guidance Card in Empty State -->
+      <section v-else class="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-3.5 text-left">
+        <button
+          type="button"
+          class="p-5 rounded-[18px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-solar)]/45 transition-colors text-left space-y-2 cursor-pointer"
+          @click="patternOpen = true"
+        >
+          <p class="font-mono text-xs text-[var(--accent-solar)] uppercase tracking-wider">
+            01 · {{ t.filters.pattern }}
+          </p>
+          <p class="text-base font-bold text-[var(--ink-primary)]">
+            {{ t.patterns.positionsLabel }}
+          </p>
+          <p class="text-sm text-[var(--ink-secondary)] leading-relaxed">
+            {{ t.patterns.positionsSubtext }}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          class="p-5 rounded-[18px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-solar)]/45 transition-colors text-left space-y-2 cursor-pointer"
+          @click="extensionsOpen = true"
+        >
+          <p class="font-mono text-xs text-[var(--accent-solar)] uppercase tracking-wider">
+            02 · {{ t.filters.extensions }}
+          </p>
+          <p class="text-base font-bold text-[var(--ink-primary)]">
+            {{ t.filters.extensionsTitle }}
+          </p>
+          <p class="text-sm text-[var(--ink-secondary)] leading-relaxed">
+            {{ t.filters.extensionsSubtitle }}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          class="p-5 rounded-[18px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-solar)]/45 transition-colors text-left space-y-2 cursor-pointer"
+          @click="onSelectVibe('solar')"
+        >
+          <p class="font-mono text-xs text-[var(--accent-solar)] uppercase tracking-wider">
+            03 · {{ t.filters.vibe }}
+          </p>
+          <p class="text-base font-bold text-[var(--ink-primary)]">{{ t.filters.vibeTitle }}</p>
+          <p class="text-sm text-[var(--ink-secondary)] leading-relaxed">
+            {{ t.filters.vibeSubtitle }}
+          </p>
+        </button>
+      </section>
+    </main>
+
+    <!-- Liquid Glass Overlays -->
+    <ExtensionsSheet
+      :open="extensionsOpen"
+      :selected="selectedTlds"
+      @close="extensionsOpen = false"
+      @update:selected="onUpdateTlds"
+    />
+
+    <PatternBuilder
+      :open="patternOpen"
+      :rules="rules"
+      :presets="savedPresets"
+      @close="patternOpen = false"
+      @apply="onApplyPatternRules"
+      @save-preset="handleSavePreset"
+      @load-preset="handleLoadPreset"
+      @delete-preset="handleDeletePreset"
+    />
+
+    <DomainInspector
+      :domain="inspectedDomain"
+      :saved="inspectedDomain ? savedSet.has(inspectedDomain.domain) : false"
+      @close="inspectedDomain = null"
+      @toggle-save="toggleSave"
+      @explore-similar="exploreSimilarFromInspector"
+    />
+
+    <ShortlistDrawer
+      :open="shortlistOpen"
+      :items="shortlist"
+      @close="shortlistOpen = false"
+      @remove="removeShortlist"
+      @clear-all="clearShortlist"
+      @inspect="
+        (item) => {
+          shortlistOpen = false
+          inspectedDomain = item
+        }
+      "
+    />
+  </div>
+</template>

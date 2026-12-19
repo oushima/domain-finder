@@ -1,0 +1,7 @@
+dist/
+node_modules/
+package-lock.json
+backend/
+public/*.png
+public/*.jpg
+public/*.ico
