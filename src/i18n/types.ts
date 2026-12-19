@@ -215,4 +215,11 @@ export interface Messages {
     autoSavedHint: string
     deletePreset: string
   }
+  resetConfirm: {
+    button: string
+    title: string
+    message: string
+    confirm: string
+    cancel: string
+  }
 }

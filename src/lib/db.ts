@@ -15,6 +15,9 @@ export interface WorkspaceState {
   vibe: VibeId
   availabilityFilter: 'all' | 'available' | 'taken'
   sortBy: 'best' | 'shortest' | 'price'
+  themeMode?: 'auto' | 'light' | 'dark'
+  locale?: 'en-US' | 'nl' | 'ja'
+  currencyMode?: string
 }
 
 export interface FilterPreset {
@@ -113,6 +116,13 @@ export async function loadWorkspaceState(): Promise<WorkspaceState | null> {
         ? raw.availabilityFilter
         : 'all',
     sortBy: raw.sortBy === 'shortest' || raw.sortBy === 'price' ? raw.sortBy : 'best',
+    themeMode:
+      raw.themeMode === 'auto' || raw.themeMode === 'light' || raw.themeMode === 'dark'
+        ? raw.themeMode
+        : undefined,
+    locale:
+      raw.locale === 'en-US' || raw.locale === 'nl' || raw.locale === 'ja' ? raw.locale : undefined,
+    currencyMode: typeof raw.currencyMode === 'string' ? raw.currencyMode : undefined,
   }
 }
 

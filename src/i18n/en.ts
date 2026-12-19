@@ -228,4 +228,12 @@ export const enUS: Messages = {
     autoSavedHint: 'Active filters auto-save locally in your browser.',
     deletePreset: 'Delete preset',
   },
+  resetConfirm: {
+    button: 'Reset filters',
+    title: 'Reset all active filters?',
+    message:
+      'This will restore extensions, pattern rules, vibe, availability, and sorting back to defaults. Your saved shortlist and presets will stay untouched.',
+    confirm: 'Reset filters',
+    cancel: 'Cancel',
+  },
 }

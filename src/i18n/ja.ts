@@ -234,4 +234,12 @@ export const ja: Messages = {
     autoSavedHint: '設定したフィルターはブラウザ内に自動で保存されます。',
     deletePreset: 'プリセットを削除',
   },
+  resetConfirm: {
+    button: 'フィルターをリセット',
+    title: '適用中のフィルターをすべてリセットしますか？',
+    message:
+      '拡張子・文字ルール・テイスト・空き状況・並び順が初期設定に戻ります。保存した候補リストとプリセットはそのまま残ります。',
+    confirm: 'リセットする',
+    cancel: 'キャンセル',
+  },
 }

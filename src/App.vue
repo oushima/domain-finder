@@ -9,6 +9,7 @@ import {
   Monitor,
   Moon,
   RefreshCw,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -18,6 +19,7 @@ import {
   X,
 } from '@lucide/vue'
 import BrandMark from './components/BrandMark.vue'
+import ConfirmModal from './components/ConfirmModal.vue'
 import DomainInspector from './components/DomainInspector.vue'
 import DomainRow from './components/DomainRow.vue'
 import DropdownMenu, { type DropdownOption } from './components/DropdownMenu.vue'
@@ -46,7 +48,7 @@ import {
   getCurrencyFlag,
   refreshExchangeRates,
   setCurrency,
-  SUPPORTED_CURRENCIES,
+  supportedCurrencies,
   type CurrencyMode,
 } from './lib/currency'
 import {
@@ -86,6 +88,7 @@ const scrolled = ref(false)
 const extensionsOpen = ref(false)
 const patternOpen = ref(false)
 const shortlistOpen = ref(false)
+const resetConfirmOpen = ref(false)
 const inspectedDomain = ref<DomainResult | null>(null)
 
 // Persisted Shortlist, Recent Searches & Saved Filter Presets (Browser IndexedDB)
@@ -356,9 +359,19 @@ const sortOptions = computed<DropdownOption[]>(() => [
 ])
 
 const themeOptions = computed<DropdownOption[]>(() => [
-  { value: 'auto', label: t.value.theme.auto },
-  { value: 'light', label: t.value.theme.light },
-  { value: 'dark', label: t.value.theme.dark },
+  {
+    value: 'auto',
+    label: t.value.theme.auto,
+    icon: Monitor,
+    iconClass: 'text-[var(--ink-secondary)]',
+  },
+  {
+    value: 'light',
+    label: t.value.theme.light,
+    icon: Sun,
+    iconClass: 'text-[var(--accent-solar)]',
+  },
+  { value: 'dark', label: t.value.theme.dark, icon: Moon, iconClass: 'text-[var(--accent-sun)]' },
 ])
 
 const LOCALE_FLAGS: Record<Locale, 'US' | 'NL' | 'JP'> = {
@@ -382,9 +395,9 @@ const currencyOptions = computed<DropdownOption[]>(() => [
     flag: getCurrencyFlag(detectedCurrency.value),
     keywords:
       'auto automatic browser default ' +
-      (SUPPORTED_CURRENCIES.find((c) => c.code === detectedCurrency.value)?.countries ?? ''),
+      (supportedCurrencies.value.find((c) => c.code === detectedCurrency.value)?.countries ?? ''),
   },
-  ...SUPPORTED_CURRENCIES.map((c) => ({
+  ...supportedCurrencies.value.map((c) => ({
     value: c.code,
     label: `${c.code} (${c.symbol})`,
     meta: c.name,
@@ -392,6 +405,18 @@ const currencyOptions = computed<DropdownOption[]>(() => [
     keywords: `${c.countries} ${c.symbol}`,
   })),
 ])
+
+const hasAnyActiveFilters = computed(() => {
+  const defaultTldKey = DEFAULT_TLDS.join(',')
+  const currentTldKey = selectedTlds.value.join(',')
+  return (
+    currentTldKey !== defaultTldKey ||
+    hasAnyRules(rules.value) ||
+    vibe.value !== 'any' ||
+    availabilityFilter.value !== 'all' ||
+    sortBy.value !== 'best'
+  )
+})
 
 const quickExamples = ['solis', 'lumen.dev', 'kanso', 'velox.ai']
 
@@ -415,7 +440,28 @@ function persistWorkspace(): void {
     vibe: vibe.value,
     availabilityFilter: availabilityFilter.value,
     sortBy: sortBy.value,
+    themeMode: themeMode.value,
+    locale: currentLocale.value,
+    currencyMode: currencyMode.value,
   })
+}
+
+function confirmResetAllFilters(): void {
+  resetConfirmOpen.value = false
+  selectedTlds.value = [...DEFAULT_TLDS]
+  rules.value = createEmptyRules()
+  vibe.value = 'any'
+  availabilityFilter.value = 'all'
+  sortBy.value = 'best'
+  persistWorkspace()
+  if (query.value.trim()) {
+    void triggerScan()
+  } else {
+    stopScan()
+    hasSearched.value = false
+    results.value = []
+    lastTopPicks.value = []
+  }
 }
 
 async function handleSavePreset(name: string, presetRules: PatternRules): Promise<void> {
@@ -608,17 +654,6 @@ function onSelectVibe(val: string): void {
   void triggerScan(true)
 }
 
-function clearAllPatternRules(): void {
-  rules.value = createEmptyRules()
-  if (query.value.trim() || vibe.value !== 'any') {
-    void triggerScan()
-  } else {
-    stopScan()
-    hasSearched.value = false
-    results.value = []
-  }
-}
-
 function toggleSave(item: DomainResult): void {
   const exists = shortlist.value.some((s) => s.domain === item.domain)
   if (exists) {
@@ -685,7 +720,17 @@ function onGlobalKeydown(e: KeyboardEvent): void {
 }
 
 watch(
-  [query, selectedTlds, rules, vibe, availabilityFilter, sortBy],
+  [
+    query,
+    selectedTlds,
+    rules,
+    vibe,
+    availabilityFilter,
+    sortBy,
+    themeMode,
+    currentLocale,
+    currencyMode,
+  ],
   () => {
     persistWorkspace()
   },
@@ -698,7 +743,7 @@ onMounted(async () => {
   updateWatcher = watchBuildUpdates(() => isScanning.value)
   void refreshExchangeRates()
 
-  // Hydrate persistent browser IndexedDB state
+  // Hydrate persistent browser IndexedDB state (including theme, language, currency & all filters)
   const [ws, sl, rec, presets] = await Promise.all([
     loadWorkspaceState(),
     loadShortlistDb(),
@@ -715,6 +760,9 @@ onMounted(async () => {
     availabilityFilter.value = ws.availabilityFilter
     sortBy.value = ws.sortBy
     query.value = ws.query
+    if (ws.themeMode) setTheme(ws.themeMode)
+    if (ws.locale) setLocale(ws.locale)
+    if (ws.currencyMode) setCurrency(ws.currencyMode as CurrencyMode)
   }
   workspaceHydrated = true
   if (query.value.trim() || hasAnyRules(rules.value) || vibe.value !== 'any') {
@@ -1013,6 +1061,17 @@ onBeforeUnmount(() => {
               <Sparkles class="w-4 h-4 text-[var(--accent-solar)]" />
             </template>
           </DropdownMenu>
+
+          <!-- Reset Active Filters Trigger (with Confirmation Modal) -->
+          <button
+            v-if="hasAnyActiveFilters"
+            type="button"
+            class="h-[42px] px-3.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--status-taken-border)] hover:text-[var(--status-taken-ink)] text-sm font-medium text-[var(--ink-secondary)] inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+            @click="resetConfirmOpen = true"
+          >
+            <RotateCcw class="w-3.5 h-3.5" />
+            <span>{{ t.resetConfirm.button }}</span>
+          </button>
         </div>
 
         <!-- Active Pattern Chips Row (Conditional) -->
@@ -1030,7 +1089,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="h-8 px-2.5 text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--accent-solar)] transition-colors cursor-pointer"
-            @click="clearAllPatternRules"
+            @click="resetConfirmOpen = true"
           >
             {{ t.filters.clearAll }}
           </button>
@@ -1240,6 +1299,16 @@ onBeforeUnmount(() => {
           inspectedDomain = item
         }
       "
+    />
+
+    <ConfirmModal
+      :open="resetConfirmOpen"
+      :title="t.resetConfirm.title"
+      :message="t.resetConfirm.message"
+      :confirm-label="t.resetConfirm.confirm"
+      :cancel-label="t.resetConfirm.cancel"
+      @confirm="confirmResetAllFilters"
+      @cancel="resetConfirmOpen = false"
     />
   </div>
 </template>

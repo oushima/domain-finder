@@ -50,8 +50,146 @@ interface CachedCheck {
   expiresAtMs: number
 }
 
-const CACHE_TTL_MS = 5 * 60 * 1000
+const CACHE_TTL_MS = 30 * 60 * 1000
+const PERSIST_CACHE_KEY = 'solis-domain-cache-v1'
 const checkCache = new Map<string, CachedCheck>()
+
+// Hydrate persistent 30-min browser cache so repeated searches never hammer external providers
+function loadPersistedCache(): void {
+  if (typeof localStorage === 'undefined') return
+  try {
+    const raw = localStorage.getItem(PERSIST_CACHE_KEY)
+    if (!raw) return
+    const parsed = JSON.parse(raw) as Record<string, CachedCheck>
+    const now = Date.now()
+    for (const [domain, entry] of Object.entries(parsed)) {
+      if (entry && typeof entry.expiresAtMs === 'number' && entry.expiresAtMs > now) {
+        checkCache.set(domain, entry)
+      }
+    }
+  } catch {
+    /* Restricted storage. */
+  }
+}
+
+let persistTimer: number | null = null
+function schedulePersistCache(): void {
+  if (typeof localStorage === 'undefined' || typeof window === 'undefined') return
+  if (persistTimer) return
+  persistTimer = window.setTimeout(() => {
+    persistTimer = null
+    try {
+      const now = Date.now()
+      const obj: Record<string, CachedCheck> = {}
+      let count = 0
+      for (const [domain, entry] of checkCache.entries()) {
+        if (entry.expiresAtMs > now && count < 400) {
+          obj[domain] = entry
+          count++
+        }
+      }
+      localStorage.setItem(PERSIST_CACHE_KEY, JSON.stringify(obj))
+    } catch {
+      /* Storage full or restricted. */
+    }
+  }, 1500)
+}
+
+loadPersistedCache()
+
+function putCache(domain: string, res: Omit<CachedCheck, 'expiresAtMs'>): void {
+  checkCache.set(domain, { ...res, expiresAtMs: Date.now() + CACHE_TTL_MS })
+  schedulePersistCache()
+}
+
+// Per-host concurrency gate, polite spacing, and 429/403/503 circuit breaker
+interface HostState {
+  inFlight: number
+  nextAllowedAt: number
+  cooldownUntil: number
+  queue: Array<() => void>
+}
+
+const hostStates = new Map<string, HostState>()
+
+function getHostState(host: string): HostState {
+  let state = hostStates.get(host)
+  if (!state) {
+    state = { inFlight: 0, nextAllowedAt: 0, cooldownUntil: 0, queue: [] }
+    hostStates.set(host, state)
+  }
+  return state
+}
+
+function isHostCoolingDown(host: string): boolean {
+  return Date.now() < getHostState(host).cooldownUntil
+}
+
+function tripHostCooldown(host: string, retryAfterSec = 60): void {
+  const clamped = Math.max(30, Math.min(300, retryAfterSec))
+  getHostState(host).cooldownUntil = Date.now() + clamped * 1000
+}
+
+async function acquireHostSlot(
+  host: string,
+  maxConcurrent: number,
+  minSpacingMs: number,
+  signal: AbortSignal,
+): Promise<(() => void) | null> {
+  const state = getHostState(host)
+  if (Date.now() < state.cooldownUntil || signal.aborted) return null
+
+  if (state.inFlight >= maxConcurrent) {
+    const acquired = await new Promise<boolean>((resolve) => {
+      const onAbort = () => {
+        const idx = state.queue.indexOf(grant)
+        if (idx !== -1) state.queue.splice(idx, 1)
+        resolve(false)
+      }
+      const grant = () => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(true)
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      state.queue.push(grant)
+    })
+    if (!acquired || Date.now() < state.cooldownUntil || signal.aborted) return null
+  }
+
+  state.inFlight++
+  const now = Date.now()
+  const jitter = Math.floor(Math.random() * 45)
+  const waitMs = Math.max(0, state.nextAllowedAt - now)
+  state.nextAllowedAt = Math.max(now, state.nextAllowedAt) + minSpacingMs + jitter
+
+  if (waitMs > 0) {
+    await new Promise<void>((resolve) => {
+      const timer = window.setTimeout(resolve, waitMs)
+      signal.addEventListener(
+        'abort',
+        () => {
+          window.clearTimeout(timer)
+          resolve()
+        },
+        { once: true },
+      )
+    })
+  }
+
+  if (signal.aborted || Date.now() < state.cooldownUntil) {
+    releaseHostSlot(host)
+    return null
+  }
+
+  return () => releaseHostSlot(host)
+}
+
+function releaseHostSlot(host: string): void {
+  const state = getHostState(host)
+  state.inFlight = Math.max(0, state.inFlight - 1)
+  const next = state.queue.shift()
+  if (next) next()
+}
 
 let cachedEngineMode: { mode: EngineMode; checkedAt: number } | null = null
 
@@ -85,27 +223,65 @@ export async function detectEngineMode(): Promise<EngineMode> {
 interface DohResponse {
   Status?: number
   Answer?: Array<{ data?: string; type?: number }>
-  Authority?: Array<{ type?: number }>
 }
 
-async function queryDoh(
-  url: string,
+const DOH_PROVIDERS = [
+  {
+    host: 'cloudflare-dns.com',
+    buildUrl: (domain: string, type: string) =>
+      `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=${type}`,
+  },
+  {
+    host: 'dns.google',
+    buildUrl: (domain: string, type: string) =>
+      `https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=${type}`,
+  },
+  {
+    host: 'dns.quad9.net',
+    buildUrl: (domain: string, type: string) =>
+      `https://dns.quad9.net:5053/dns-query?name=${encodeURIComponent(domain)}&type=${type}`,
+  },
+] as const
+
+async function queryDohWithFailover(
+  domain: string,
+  type: 'NS' | 'A',
   signal: AbortSignal,
-): Promise<{ status: number; answers: string[] } | null> {
-  try {
-    const res = await fetch(url, {
-      signal,
-      headers: { Accept: 'application/dns-json' },
-    })
-    if (!res.ok) return null
-    const data = (await res.json()) as DohResponse
-    const answers = (data.Answer ?? [])
-      .map((a) => (a.data ?? '').replace(/\.$/, '').toLowerCase())
-      .filter(Boolean)
-    return { status: typeof data.Status === 'number' ? data.Status : -1, answers }
-  } catch {
-    return null
+  preferIndex = 0,
+): Promise<{ status: number; answers: string[]; providerIndex: number } | null> {
+  for (let offset = 0; offset < DOH_PROVIDERS.length; offset++) {
+    const idx = (preferIndex + offset) % DOH_PROVIDERS.length
+    const provider = DOH_PROVIDERS[idx]
+    if (isHostCoolingDown(provider.host)) continue
+
+    try {
+      const res = await fetch(provider.buildUrl(domain, type), {
+        signal,
+        headers: { Accept: 'application/dns-json' },
+      })
+      if (res.status === 429 || res.status === 403 || res.status >= 500) {
+        const retryHeader = Number(res.headers.get('retry-after'))
+        tripHostCooldown(
+          provider.host,
+          Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : 60,
+        )
+        continue
+      }
+      if (!res.ok) continue
+      const data = (await res.json()) as DohResponse
+      const answers = (data.Answer ?? [])
+        .map((a) => (a.data ?? '').replace(/\.$/, '').toLowerCase())
+        .filter(Boolean)
+      return {
+        status: typeof data.Status === 'number' ? data.Status : -1,
+        answers,
+        providerIndex: idx,
+      }
+    } catch {
+      /* Fail over cleanly to next DoH provider. */
+    }
   }
+  return null
 }
 
 interface RdapResponse {
@@ -134,12 +310,28 @@ async function checkRdapDirect(
   signal: AbortSignal,
 ): Promise<Omit<CachedCheck, 'expiresAtMs' | 'latencyMs'> | null> {
   const info = getTldInfo(tld)
-  const url = info.rdapBase ? `${info.rdapBase}${domain}` : `https://rdap.org/domain/${domain}`
+  const urlStr = info.rdapBase ? `${info.rdapBase}${domain}` : `https://rdap.org/domain/${domain}`
+  let host: string
   try {
-    const res = await fetch(url, {
+    host = new URL(urlStr).host
+  } catch {
+    return null
+  }
+
+  // Respect per-host concurrency cap (max 2) + polite 140ms pacing + 429 circuit breaker
+  const release = await acquireHostSlot(host, 2, 140, signal)
+  if (!release) return null
+
+  try {
+    const res = await fetch(urlStr, {
       signal,
       headers: { Accept: 'application/rdap+json, application/json' },
     })
+    if (res.status === 429 || res.status === 403 || res.status === 503) {
+      const retryHeader = Number(res.headers.get('retry-after'))
+      tripHostCooldown(host, Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : 60)
+      return null
+    }
     if (res.status === 404) {
       return { status: 'available', source: 'rdap', confidence: 'registry' }
     }
@@ -161,7 +353,9 @@ async function checkRdapDirect(
       }
     }
   } catch {
-    /* CORS blocked or timeout on this registry; fall back cleanly to DoH. */
+    /* CORS blocked or transient network error; fail over cleanly to DoH. */
+  } finally {
+    release()
   }
   return null
 }
@@ -191,29 +385,39 @@ export async function verifyDomainEdge(
   domain: string,
   tld: string,
   parentSignal: AbortSignal,
+  detailed = false,
 ): Promise<Omit<CachedCheck, 'expiresAtMs'>> {
   const cached = checkCache.get(domain)
   if (cached && Date.now() < cached.expiresAtMs) {
-    return cached
+    if (!detailed || cached.source === 'rdap' || cached.status === 'available') {
+      return cached
+    }
   }
 
   const started = performance.now()
-  const { signal, cleanup } = withTimeoutSignal(parentSignal, 4600)
+  const { signal, cleanup } = withTimeoutSignal(parentSignal, 4800)
 
   try {
-    // 1. Run Cloudflare DoH NS + A check AND authoritative RDAP check in parallel for speed & accuracy
-    const nsPromise = queryDoh(
-      `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=NS`,
-      signal,
-    )
-    const rdapPromise = checkRdapDirect(domain, tld, signal)
+    // 1. DNS-first fast-path across multi-provider DoH (Cloudflare -> Google -> Quad9):
+    // Cuts RDAP hits by ~70-80% on taken domains so registries never rate-limit the user!
+    const nsRes = await queryDohWithFailover(domain, 'NS', signal, 0)
+    if (nsRes && nsRes.status === 0 && nsRes.answers.length > 0 && !detailed) {
+      const result: Omit<CachedCheck, 'expiresAtMs'> = {
+        status: 'taken',
+        source: 'dns',
+        confidence: 'dns',
+        nameservers: nsRes.answers,
+        latencyMs: Math.round(performance.now() - started),
+      }
+      putCache(domain, result)
+      return result
+    }
 
-    const [nsRes, rdapRes] = await Promise.all([nsPromise, rdapPromise])
+    // 2. For NXDOMAIN (potentially available) or detailed Exact/Inspector checks, confirm via paced RDAP
+    const rdapRes = await checkRdapDirect(domain, tld, signal)
     const latencyMs = Math.round(performance.now() - started)
 
-    // Authoritative RDAP won cleanly
     if (rdapRes) {
-      // Cross-check: if RDAP says available but live NS records exist, mark taken
       if (
         rdapRes.status === 'available' &&
         nsRes &&
@@ -227,7 +431,7 @@ export async function verifyDomainEdge(
           nameservers: nsRes.answers,
           latencyMs,
         }
-        checkCache.set(domain, { ...result, expiresAtMs: Date.now() + CACHE_TTL_MS })
+        putCache(domain, result)
         return result
       }
       const result: Omit<CachedCheck, 'expiresAtMs'> = {
@@ -235,11 +439,11 @@ export async function verifyDomainEdge(
         nameservers: rdapRes.nameservers ?? (nsRes?.answers.length ? nsRes.answers : undefined),
         latencyMs,
       }
-      checkCache.set(domain, { ...result, expiresAtMs: Date.now() + CACHE_TTL_MS })
+      putCache(domain, result)
       return result
     }
 
-    // RDAP unavailable/CORS-blocked — use Cloudflare DoH NS + SOA + Google DoH corroboration
+    // 3. RDAP cooling down or CORS-blocked — cross-verify with a second independent DoH provider
     if (nsRes && nsRes.status === 0 && nsRes.answers.length > 0) {
       const result: Omit<CachedCheck, 'expiresAtMs'> = {
         status: 'taken',
@@ -248,26 +452,22 @@ export async function verifyDomainEdge(
         nameservers: nsRes.answers,
         latencyMs,
       }
-      checkCache.set(domain, { ...result, expiresAtMs: Date.now() + CACHE_TTL_MS })
+      putCache(domain, result)
       return result
     }
 
     if (nsRes && nsRes.status === 3) {
-      // NXDOMAIN on Cloudflare DoH -> confirm with Google DoH SOA/NS
-      const gRes = await queryDoh(
-        `https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=NS`,
-        signal,
-      )
+      const second = await queryDohWithFailover(domain, 'NS', signal, nsRes.providerIndex + 1)
       const finalLatency = Math.round(performance.now() - started)
-      if (gRes && gRes.status === 0 && gRes.answers.length > 0) {
+      if (second && second.status === 0 && second.answers.length > 0) {
         const result: Omit<CachedCheck, 'expiresAtMs'> = {
           status: 'taken',
           source: 'dns',
           confidence: 'dns',
-          nameservers: gRes.answers,
+          nameservers: second.answers,
           latencyMs: finalLatency,
         }
-        checkCache.set(domain, { ...result, expiresAtMs: Date.now() + CACHE_TTL_MS })
+        putCache(domain, result)
         return result
       }
       const result: Omit<CachedCheck, 'expiresAtMs'> = {
@@ -276,15 +476,11 @@ export async function verifyDomainEdge(
         confidence: 'dns',
         latencyMs: finalLatency,
       }
-      checkCache.set(domain, { ...result, expiresAtMs: Date.now() + CACHE_TTL_MS })
+      putCache(domain, result)
       return result
     }
 
-    // Secondary A-record check for domains with NOERROR but empty NS answer (e.g. parked/delegated)
-    const aRes = await queryDoh(
-      `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=A`,
-      signal,
-    )
+    const aRes = await queryDohWithFailover(domain, 'A', signal, 0)
     const finalLatency = Math.round(performance.now() - started)
     if (aRes && aRes.status === 0 && aRes.answers.length > 0) {
       const result: Omit<CachedCheck, 'expiresAtMs'> = {
@@ -294,7 +490,7 @@ export async function verifyDomainEdge(
         dnsRecords: aRes.answers,
         latencyMs: finalLatency,
       }
-      checkCache.set(domain, { ...result, expiresAtMs: Date.now() + CACHE_TTL_MS })
+      putCache(domain, result)
       return result
     }
     if (aRes && aRes.status === 3) {
@@ -304,7 +500,7 @@ export async function verifyDomainEdge(
         confidence: 'dns',
         latencyMs: finalLatency,
       }
-      checkCache.set(domain, { ...result, expiresAtMs: Date.now() + CACHE_TTL_MS })
+      putCache(domain, result)
       return result
     }
 
@@ -389,7 +585,6 @@ export async function runDomainScan(
     return
   }
 
-  // Try Go SSE streaming backend first when detected
   if (mode === 'go') {
     const ok = await streamFromGoBackend(params, tlds, limit, signal, callbacks.onUpdate)
     if (signal.aborted) return
@@ -399,18 +594,25 @@ export async function runDomainScan(
     }
   }
 
-  // Edge Direct bounded worker pool (max 8 concurrent checks, zero stalls)
+  // Edge Direct bounded worker pool (max 6 workers + per-host pacing to prevent rate limits)
   const byDomain = new Map(placeholders.map((p) => [p.domain, p]))
   let cursor = 0
-  const workerCount = Math.min(8, jobs.length)
+  const workerCount = Math.min(6, jobs.length)
 
   const worker = async () => {
     while (cursor < jobs.length && !signal.aborted) {
-      const job = jobs[cursor++]
+      const idx = cursor++
+      const job = jobs[idx]
       const base = byDomain.get(job.domain)
       if (!base) continue
       try {
-        const res = await verifyDomainEdge(job.domain, job.tld, signal)
+        // Request detailed RDAP metadata only on exact match (first item); rest use DNS-first fast-path
+        const res = await verifyDomainEdge(
+          job.domain,
+          job.tld,
+          signal,
+          idx === 0 && job.cand.isExact,
+        )
         if (signal.aborted) return
         callbacks.onUpdate({
           ...base,

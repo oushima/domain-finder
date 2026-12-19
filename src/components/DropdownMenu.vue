@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import { Check, ChevronDown, Search, X } from '@lucide/vue'
-import FlagIcon, { type FlagCode } from './FlagIcon.vue'
+import FlagIcon from './FlagIcon.vue'
 import { MOTION, pressSpring, springTo } from '../lib/motion'
 
 export interface DropdownOption {
   value: string
   label: string
   meta?: string
-  flag?: FlagCode
+  flag?: string
+  icon?: Component
+  iconClass?: string
   keywords?: string
 }
 
@@ -182,7 +184,7 @@ watch(
       class="liquid-glass absolute top-[calc(100%+8px)] z-40 rounded-2xl p-2"
       :class="[
         align === 'right' ? 'right-0 origin-top-right' : 'left-0 origin-top-left',
-        searchable ? 'w-[300px] max-w-[calc(100vw-24px)]' : 'min-w-[224px]',
+        searchable ? 'w-[308px] max-w-[calc(100vw-24px)]' : 'min-w-[224px]',
       ]"
     >
       <!-- Optional inline search input -->
@@ -233,6 +235,12 @@ watch(
           >
             <span class="flex items-center gap-2.5 min-w-0">
               <FlagIcon v-if="opt.flag" :code="opt.flag" />
+              <component
+                :is="opt.icon"
+                v-else-if="opt.icon"
+                class="w-4 h-4 shrink-0"
+                :class="opt.iconClass ?? 'text-[var(--ink-secondary)]'"
+              />
               <span class="whitespace-nowrap font-medium text-[var(--ink-primary)]">
                 {{ opt.label }}
               </span>

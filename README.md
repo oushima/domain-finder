@@ -31,4 +31,4 @@ npm run check   # Privacy/secret leak guard, ESLint, Prettier, vue-tsc, Vitest, 
 
 ## License
 
-[MIT](./LICENSE)
+[GNU AGPL-3.0-only](./LICENSE) — Copyright © 2026 **Dennis Juman**. See [NOTICE](./NOTICE).

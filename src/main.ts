@@ -1,4 +1,5 @@
 import './lib/theme'
+import 'flag-icons/css/flag-icons.min.css'
 import { createApp } from 'vue'
 import App from './App.vue'
 import { cleanVersionParam, registerServiceWorker } from './lib/version'

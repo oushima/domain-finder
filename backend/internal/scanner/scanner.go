@@ -8,6 +8,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,7 +30,7 @@ type Result struct {
 	Stem         string   `json:"stem"`
 	TLD          string   `json:"tld"`
 	Status       Status   `json:"status"`
-	Source       string   `json:"source"` // rdap, whois, dns, cache
+	Source       string   `json:"source"`     // rdap, whois, dns
 	Confidence   string   `json:"confidence"` // registry, dns
 	Registrar    string   `json:"registrar,omitempty"`
 	CreatedAt    string   `json:"createdAt,omitempty"`
@@ -45,8 +47,15 @@ type cacheEntry struct {
 	expiresAt time.Time
 }
 
-// Scanner performs bounded-concurrency, multi-layer domain availability checks
-// using authoritative RDAP, direct WHOIS, and DNS NS/SOA corroboration.
+type hostGuard struct {
+	sem          chan struct{}
+	mu           sync.Mutex
+	nextAllowed  time.Time
+	cooldownTill time.Time
+}
+
+// Scanner performs rate-limit-safe, multi-layer domain availability checks
+// using DNS-first fast-path, per-host pacing, circuit breakers, authoritative RDAP, and WHOIS.
 type Scanner struct {
 	httpClient *http.Client
 	resolver   *net.Resolver
@@ -54,25 +63,29 @@ type Scanner struct {
 	cache      map[string]cacheEntry
 	cacheTTL   time.Duration
 	maxWorkers int
+
+	guardMu sync.Mutex
+	guards  map[string]*hostGuard
 }
 
-// New creates a Scanner with safe production timeouts and bounded concurrency.
+// New creates a Scanner with polite rate-limiting, circuit breakers, and bounded concurrency.
 func New() *Scanner {
 	return &Scanner{
 		httpClient: &http.Client{
 			Timeout: 4 * time.Second,
 			Transport: &http.Transport{
-				MaxIdleConns:        64,
-				MaxIdleConnsPerHost: 12,
+				MaxIdleConns:        48,
+				MaxIdleConnsPerHost: 4,
 				IdleConnTimeout:     30 * time.Second,
 			},
 		},
 		resolver: &net.Resolver{
 			PreferGo: true,
 		},
-		cache:      make(map[string]cacheEntry, 512),
-		cacheTTL:   5 * time.Minute,
-		maxWorkers: 12,
+		cache:      make(map[string]cacheEntry, 1024),
+		cacheTTL:   15 * time.Minute,
+		maxWorkers: 8,
+		guards:     make(map[string]*hostGuard),
 	}
 }
 
@@ -118,15 +131,94 @@ var whoisServers = map[string]string{
 	"to":  "whois.tonic.to",
 }
 
-// Check verifies a single domain with strict context timeouts and caching.
+func (s *Scanner) getHostGuard(host string) *hostGuard {
+	s.guardMu.Lock()
+	defer s.guardMu.Unlock()
+	g, ok := s.guards[host]
+	if !ok {
+		g = &hostGuard{sem: make(chan struct{}, 2)}
+		s.guards[host] = g
+	}
+	return g
+}
+
+func (s *Scanner) acquireHost(ctx context.Context, host string, minGap time.Duration) (func(), bool) {
+	g := s.getHostGuard(host)
+	g.mu.Lock()
+	if time.Now().Before(g.cooldownTill) {
+		g.mu.Unlock()
+		return nil, false
+	}
+	g.mu.Unlock()
+
+	select {
+	case g.sem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, false
+	}
+
+	g.mu.Lock()
+	now := time.Now()
+	if now.Before(g.cooldownTill) {
+		g.mu.Unlock()
+		<-g.sem
+		return nil, false
+	}
+	wait := time.Until(g.nextAllowed)
+	if wait > 0 {
+		g.nextAllowed = g.nextAllowed.Add(minGap)
+	} else {
+		g.nextAllowed = now.Add(minGap)
+	}
+	g.mu.Unlock()
+
+	if wait > 0 {
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			<-g.sem
+			return nil, false
+		}
+	}
+
+	return func() { <-g.sem }, true
+}
+
+func (s *Scanner) tripCooldown(host string, retryAfter time.Duration) {
+	if retryAfter < 30*time.Second {
+		retryAfter = 60 * time.Second
+	}
+	if retryAfter > 5*time.Minute {
+		retryAfter = 5 * time.Minute
+	}
+	g := s.getHostGuard(host)
+	g.mu.Lock()
+	g.cooldownTill = time.Now().Add(retryAfter)
+	g.mu.Unlock()
+}
+
+// Check verifies a single domain with full RDAP detail (used for exact match & inspector).
 func (s *Scanner) Check(ctx context.Context, stem, tld string) Result {
+	return s.checkInternal(ctx, stem, tld, true)
+}
+
+// CheckBatchItem uses DNS-first fast-path to minimize registry RDAP/WHOIS traffic and avoid rate limits.
+func (s *Scanner) CheckBatchItem(ctx context.Context, stem, tld string, detailed bool) Result {
+	return s.checkInternal(ctx, stem, tld, detailed)
+}
+
+func (s *Scanner) checkInternal(ctx context.Context, stem, tld string, detailed bool) Result {
 	stem = strings.ToLower(strings.TrimSpace(stem))
 	tld = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(tld), "."))
 	domain := stem + "." + tld
 
 	if cached, ok := s.getCache(domain); ok {
-		cached.Source = cached.Source + "+cache"
-		return cached
+		if !detailed || cached.Source == "rdap" || cached.Status == StatusAvailable {
+			cached.Source = cached.Source + "+cache"
+			return cached
+		}
 	}
 
 	start := time.Now()
@@ -141,56 +233,23 @@ func (s *Scanner) Check(ctx context.Context, stem, tld string) Result {
 		CheckedAtMS: time.Now().UnixMilli(),
 	}
 
-	// Step 1: Run authoritative RDAP and fast DNS NS lookup concurrently so slow RDAP never stalls taken domains.
+	// Fast DNS NS check first: if active NS records exist and caller doesn't need full RDAP metadata,
+	// return Taken immediately without spending any RDAP/WHOIS quota!
+	ns := s.lookupNS(checkCtx, domain)
+	if len(ns) > 0 && !detailed {
+		res.Status = StatusTaken
+		res.Source = "dns"
+		res.Confidence = "dns"
+		res.Nameservers = ns
+		res.LatencyMS = time.Since(start).Milliseconds()
+		s.putCache(domain, res)
+		return res
+	}
+
+	// Authoritative RDAP (with per-host pacing & 429 circuit breaker)
 	if rdapBase, ok := rdapServers[tld]; ok {
-		type rdapOutcome struct {
-			res Result
-			ok  bool
-		}
-		rdapCh := make(chan rdapOutcome, 1)
-		nsCh := make(chan []string, 1)
-
-		go func() {
-			r, ok := s.checkRDAP(checkCtx, rdapBase, domain, stem, tld)
-			rdapCh <- rdapOutcome{res: r, ok: ok}
-		}()
-		go func() {
-			nsCh <- s.lookupNS(checkCtx, domain)
-		}()
-
-		var rdapOut rdapOutcome
-		var ns []string
-		gotRDAP, gotNS := false, false
-		graceTimer := time.NewTimer(1600 * time.Millisecond)
-		defer graceTimer.Stop()
-
-		for !(gotRDAP && gotNS) {
-			select {
-			case rdapOut = <-rdapCh:
-				gotRDAP = true
-			case ns = <-nsCh:
-				gotNS = true
-				if len(ns) > 0 && !gotRDAP {
-					// Give RDAP a brief window for registrar/expiry metadata, then return taken promptly.
-					graceTimer.Reset(650 * time.Millisecond)
-				}
-			case <-graceTimer.C:
-				if gotNS && len(ns) > 0 {
-					res.Status = StatusTaken
-					res.Source = "dns"
-					res.Confidence = "dns"
-					res.Nameservers = ns
-					res.LatencyMS = time.Since(start).Milliseconds()
-					s.putCache(domain, res)
-					return res
-				}
-			case <-checkCtx.Done():
-				gotRDAP, gotNS = true, true
-			}
-		}
-
-		if rdapOut.ok {
-			res = rdapOut.res
+		if rdapRes, ok := s.checkRDAP(checkCtx, rdapBase, domain, stem, tld); ok {
+			res = rdapRes
 			if len(res.Nameservers) == 0 && len(ns) > 0 {
 				res.Nameservers = ns
 			}
@@ -206,19 +265,10 @@ func (s *Scanner) Check(ctx context.Context, stem, tld string) Result {
 			}
 			return res
 		}
-		if len(ns) > 0 {
-			res.Status = StatusTaken
-			res.Source = "dns"
-			res.Confidence = "dns"
-			res.Nameservers = ns
-			res.LatencyMS = time.Since(start).Milliseconds()
-			s.putCache(domain, res)
-			return res
-		}
 	}
 
-	// Step 2: Fast DNS NS/A check (immediate positive detection for active domains).
-	if ns := s.lookupNS(checkCtx, domain); len(ns) > 0 {
+	// If DNS NS already proved Taken (and RDAP was rate-limited/unavailable), return Taken cleanly.
+	if len(ns) > 0 {
 		res.Status = StatusTaken
 		res.Source = "dns"
 		res.Confidence = "dns"
@@ -228,7 +278,7 @@ func (s *Scanner) Check(ctx context.Context, stem, tld string) Result {
 		return res
 	}
 
-	// Step 3: Direct TCP WHOIS check for TLDs without RDAP (e.g., .jp, .de, .eu, .gg, .so, .to).
+	// Polite TCP WHOIS fallback (with per-host pacing & cooldown) for TLDs without RDAP.
 	if whoisHost, ok := whoisServers[tld]; ok {
 		if wStatus, registrar, ok := s.checkWHOIS(checkCtx, whoisHost, domain); ok {
 			res.Status = wStatus
@@ -243,14 +293,13 @@ func (s *Scanner) Check(ctx context.Context, stem, tld string) Result {
 		}
 	}
 
-	// Step 4: Fallback DNS A/AAAA resolution.
+	// Final DNS A/AAAA corroboration fallback (never blocks or stalls).
 	if addrs, err := s.resolver.LookupHost(checkCtx, domain); err == nil && len(addrs) > 0 {
 		res.Status = StatusTaken
 		res.Source = "dns"
 		res.Confidence = "dns"
 		res.DNSRecords = addrs
 	} else if checkCtx.Err() == nil {
-		// NXDOMAIN without NS/WHOIS record
 		res.Status = StatusAvailable
 		res.Source = "dns"
 		res.Confidence = "dns"
@@ -275,7 +324,12 @@ func (s *Scanner) ScanBatch(ctx context.Context, jobs []struct{ Stem, TLD string
 	if len(jobs) < workers {
 		workers = len(jobs)
 	}
-	ch := make(chan struct{ Stem, TLD string })
+	type indexedJob struct {
+		idx  int
+		Stem string
+		TLD  string
+	}
+	ch := make(chan indexedJob)
 	var wg sync.WaitGroup
 	var emitMu sync.Mutex
 
@@ -290,7 +344,8 @@ func (s *Scanner) ScanBatch(ctx context.Context, jobs []struct{ Stem, TLD string
 				if ctx.Err() != nil {
 					return
 				}
-				res := s.Check(ctx, job.Stem, job.TLD)
+				// Only fetch full RDAP metadata for top/exact items; rest use DNS-first fast-path.
+				res := s.CheckBatchItem(ctx, job.Stem, job.TLD, job.idx == 0)
 				if ctx.Err() != nil {
 					return
 				}
@@ -303,11 +358,11 @@ func (s *Scanner) ScanBatch(ctx context.Context, jobs []struct{ Stem, TLD string
 
 	go func() {
 		defer close(ch)
-		for _, job := range jobs {
+		for idx, job := range jobs {
 			select {
 			case <-ctx.Done():
 				return
-			case ch <- job:
+			case ch <- indexedJob{idx: idx, Stem: job.Stem, TLD: job.TLD}:
 			}
 		}
 	}()
@@ -330,6 +385,17 @@ type rdapPayload struct {
 }
 
 func (s *Scanner) checkRDAP(ctx context.Context, base, domain, stem, tld string) (Result, bool) {
+	u, err := url.Parse(base)
+	if err != nil {
+		return Result{}, false
+	}
+	host := u.Host
+	release, ok := s.acquireHost(ctx, host, 150*time.Millisecond)
+	if !ok {
+		return Result{}, false
+	}
+	defer release()
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+domain, nil)
 	if err != nil {
 		return Result{}, false
@@ -342,6 +408,20 @@ func (s *Scanner) checkRDAP(ctx context.Context, base, domain, stem, tld string)
 		return Result{}, false
 	}
 	defer resp.Body.Close()
+
+	// Trip polite circuit breaker immediately on 429/403/503 so we never trigger IP bans.
+	if resp.StatusCode == http.StatusTooManyRequests ||
+		resp.StatusCode == http.StatusForbidden ||
+		resp.StatusCode == http.StatusServiceUnavailable {
+		retryAfter := 60 * time.Second
+		if raw := strings.TrimSpace(resp.Header.Get("Retry-After")); raw != "" {
+			if secs, convErr := strconv.Atoi(raw); convErr == nil && secs > 0 {
+				retryAfter = time.Duration(secs) * time.Second
+			}
+		}
+		s.tripCooldown(host, retryAfter)
+		return Result{}, false
+	}
 
 	res := Result{
 		Domain:     domain,
@@ -426,9 +506,16 @@ func (s *Scanner) lookupNS(ctx context.Context, domain string) []string {
 }
 
 func (s *Scanner) checkWHOIS(ctx context.Context, server, domain string) (Status, string, bool) {
+	release, ok := s.acquireHost(ctx, server, 320*time.Millisecond)
+	if !ok {
+		return StatusUnknown, "", false
+	}
+	defer release()
+
 	dialer := &net.Dialer{Timeout: 2500 * time.Millisecond}
 	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(server, "43"))
 	if err != nil {
+		s.tripCooldown(server, 45*time.Second)
 		return StatusUnknown, "", false
 	}
 	defer conn.Close()
@@ -458,6 +545,15 @@ func (s *Scanner) checkWHOIS(ctx context.Context, server, domain string) (Status
 	}
 	body := strings.ToLower(sb.String())
 	if body == "" {
+		return StatusUnknown, "", false
+	}
+
+	// Detect WHOIS rate-limit banners and back off politely immediately.
+	if strings.Contains(body, "rate limit") ||
+		strings.Contains(body, "quota exceeded") ||
+		strings.Contains(body, "too many requests") ||
+		strings.Contains(body, "access denied") {
+		s.tripCooldown(server, 90*time.Second)
 		return StatusUnknown, "", false
 	}
 
@@ -508,8 +604,8 @@ func (s *Scanner) getCache(domain string) (Result, bool) {
 
 func (s *Scanner) putCache(domain string, res Result) {
 	s.cacheMu.Lock()
-	if len(s.cache) > 2048 {
-		s.cache = make(map[string]cacheEntry, 512)
+	if len(s.cache) > 4096 {
+		s.cache = make(map[string]cacheEntry, 1024)
 	}
 	s.cache[domain] = cacheEntry{
 		res:       res,

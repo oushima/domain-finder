@@ -231,4 +231,12 @@ export const nl: Messages = {
     autoSavedHint: 'Actieve filters worden automatisch lokaal in je browser opgeslagen.',
     deletePreset: 'Set verwijderen',
   },
+  resetConfirm: {
+    button: 'Filters wissen',
+    title: 'Alle actieve filters herstellen?',
+    message:
+      'Hiermee zet je extensies, patroonregels, sfeer, beschikbaarheid en sortering terug naar de standaardwaarden. Je shortlist en opgeslagen filtersets blijven bewaard.',
+    confirm: 'Filters herstellen',
+    cancel: 'Annuleren',
+  },
 }
