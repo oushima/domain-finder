@@ -1,8 +1,12 @@
 <script setup lang="ts">
+import { useId } from 'vue'
+
 defineProps<{
   size?: number
   scanning?: boolean
 }>()
+
+const uid = useId()
 </script>
 
 <template>
@@ -14,17 +18,50 @@ defineProps<{
     class="shrink-0 select-none"
     aria-hidden="true"
   >
-    <g
-      transform="translate(-4.5 -4.5) scale(1.14)"
-      :class="scanning ? 'animate-spin [animation-duration:5s] origin-center' : ''"
-    >
-      <polygon points="31,29 22,10 30,24" fill="#FFD23F" />
-      <polygon points="35,28 45,14 40,26" fill="#FFD23F" />
-      <polygon points="29,35 18,47 26,38" fill="#FFD23F" />
-      <path
-        d="M31.2 26.5L22.5 9.2L19.4 17.5L27.5 29.0L15.2 20.6L18.8 27.6L25.6 31.2L8.0 31.5L13.5 36.8L26.8 34.4L14.8 42.6L23.0 41.2L17.4 53.6L26.2 46.8L30.2 38.4L30.1 55.6L35.4 50.8L34.4 39.2L41.8 54.4L44.6 46.4L38.4 37.8L51.0 46.0L46.4 38.8L39.8 34.5L56.2 35.0L52.6 29.8L39.6 30.8L51.4 25.0L44.8 22.8L37.4 28.4L45.8 12.2L38.4 14.0L34.0 26.2L34.2 12.4L29.8 16.6Z"
-        fill="#EF6F26"
-      />
+    <defs>
+      <linearGradient
+        :id="`sol-lit-${uid}`"
+        x1="8"
+        y1="6"
+        x2="54"
+        y2="56"
+        gradientUnits="userSpaceOnUse"
+      >
+        <stop offset="0%" stop-color="#FFD056" />
+        <stop offset="52%" stop-color="#F7772C" />
+        <stop offset="100%" stop-color="#DE4329" />
+      </linearGradient>
+      <linearGradient
+        :id="`sol-shade-${uid}`"
+        x1="14"
+        y1="8"
+        x2="56"
+        y2="58"
+        gradientUnits="userSpaceOnUse"
+      >
+        <stop offset="0%" stop-color="#F79B34" />
+        <stop offset="55%" stop-color="#E45322" />
+        <stop offset="100%" stop-color="#BD2E22" />
+      </linearGradient>
+    </defs>
+    <g :class="scanning ? 'animate-spin [animation-duration:5s] origin-center' : ''">
+      <!-- Sculpted 8-ray faceted Solaris star matching Luminous White app icon -->
+      <polygon points="32,6 27.9,22.2 32,32" :fill="`url(#sol-lit-${uid})`" />
+      <polygon points="32,6 36.1,22.2 32,32" :fill="`url(#sol-shade-${uid})`" />
+      <polygon points="47.4,16.6 36.1,22.2 32,32" :fill="`url(#sol-lit-${uid})`" />
+      <polygon points="47.4,16.6 41.8,27.9 32,32" :fill="`url(#sol-shade-${uid})`" />
+      <polygon points="58,32 41.8,27.9 32,32" :fill="`url(#sol-lit-${uid})`" />
+      <polygon points="58,32 41.8,36.1 32,32" :fill="`url(#sol-shade-${uid})`" />
+      <polygon points="47.4,47.4 41.8,36.1 32,32" :fill="`url(#sol-lit-${uid})`" />
+      <polygon points="47.4,47.4 36.1,41.8 32,32" :fill="`url(#sol-shade-${uid})`" />
+      <polygon points="32,58 36.1,41.8 32,32" :fill="`url(#sol-shade-${uid})`" />
+      <polygon points="32,58 27.9,41.8 32,32" :fill="`url(#sol-lit-${uid})`" />
+      <polygon points="16.6,47.4 27.9,41.8 32,32" :fill="`url(#sol-shade-${uid})`" />
+      <polygon points="16.6,47.4 22.2,36.1 32,32" :fill="`url(#sol-lit-${uid})`" />
+      <polygon points="6,32 22.2,36.1 32,32" :fill="`url(#sol-shade-${uid})`" />
+      <polygon points="6,32 22.2,27.9 32,32" :fill="`url(#sol-lit-${uid})`" />
+      <polygon points="16.6,16.6 22.2,27.9 32,32" :fill="`url(#sol-shade-${uid})`" />
+      <polygon points="16.6,16.6 27.9,22.2 32,32" :fill="`url(#sol-lit-${uid})`" />
     </g>
   </svg>
 </template>
