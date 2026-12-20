@@ -1182,10 +1182,10 @@ onBeforeUnmount(() => {
           class="flex items-center gap-2 sm:gap-2.5 shrink-0 cursor-pointer group"
           @click="clearSearch"
         >
-          <BrandMark :size="28" :scanning="isScanning" />
+          <BrandMark class="w-8 h-8 sm:w-9 sm:h-9" />
           <div class="flex items-baseline gap-2">
             <span
-              class="text-base sm:text-lg font-extrabold tracking-tight text-[var(--ink-primary)]"
+              class="text-[19px] sm:text-[22px] font-extrabold tracking-tight text-[var(--ink-primary)]"
             >
               {{ t.app.name }}
             </span>

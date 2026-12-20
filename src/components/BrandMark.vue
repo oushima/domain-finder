@@ -3,7 +3,6 @@ import { useId } from 'vue'
 
 defineProps<{
   size?: number
-  scanning?: boolean
 }>()
 
 const uid = useId()
@@ -11,8 +10,8 @@ const uid = useId()
 
 <template>
   <svg
-    :width="size ?? 28"
-    :height="size ?? 28"
+    :width="size ?? 34"
+    :height="size ?? 34"
     viewBox="0 0 64 64"
     fill="none"
     class="shrink-0 select-none"
@@ -21,10 +20,10 @@ const uid = useId()
     <defs>
       <linearGradient
         :id="`sol-lit-${uid}`"
-        x1="8"
-        y1="6"
-        x2="54"
-        y2="56"
+        x1="4"
+        y1="2"
+        x2="58"
+        y2="60"
         gradientUnits="userSpaceOnUse"
       >
         <stop offset="0%" stop-color="#FFD056" />
@@ -33,10 +32,10 @@ const uid = useId()
       </linearGradient>
       <linearGradient
         :id="`sol-shade-${uid}`"
-        x1="14"
-        y1="8"
-        x2="56"
-        y2="58"
+        x1="12"
+        y1="4"
+        x2="60"
+        y2="62"
         gradientUnits="userSpaceOnUse"
       >
         <stop offset="0%" stop-color="#F79B34" />
@@ -44,24 +43,22 @@ const uid = useId()
         <stop offset="100%" stop-color="#BD2E22" />
       </linearGradient>
     </defs>
-    <g :class="scanning ? 'animate-spin [animation-duration:5s] origin-center' : ''">
-      <!-- Sculpted 8-ray faceted Solaris star matching Luminous White app icon -->
-      <polygon points="32,6 27.9,22.2 32,32" :fill="`url(#sol-lit-${uid})`" />
-      <polygon points="32,6 36.1,22.2 32,32" :fill="`url(#sol-shade-${uid})`" />
-      <polygon points="47.4,16.6 36.1,22.2 32,32" :fill="`url(#sol-lit-${uid})`" />
-      <polygon points="47.4,16.6 41.8,27.9 32,32" :fill="`url(#sol-shade-${uid})`" />
-      <polygon points="58,32 41.8,27.9 32,32" :fill="`url(#sol-lit-${uid})`" />
-      <polygon points="58,32 41.8,36.1 32,32" :fill="`url(#sol-shade-${uid})`" />
-      <polygon points="47.4,47.4 41.8,36.1 32,32" :fill="`url(#sol-lit-${uid})`" />
-      <polygon points="47.4,47.4 36.1,41.8 32,32" :fill="`url(#sol-shade-${uid})`" />
-      <polygon points="32,58 36.1,41.8 32,32" :fill="`url(#sol-shade-${uid})`" />
-      <polygon points="32,58 27.9,41.8 32,32" :fill="`url(#sol-lit-${uid})`" />
-      <polygon points="16.6,47.4 27.9,41.8 32,32" :fill="`url(#sol-shade-${uid})`" />
-      <polygon points="16.6,47.4 22.2,36.1 32,32" :fill="`url(#sol-lit-${uid})`" />
-      <polygon points="6,32 22.2,36.1 32,32" :fill="`url(#sol-shade-${uid})`" />
-      <polygon points="6,32 22.2,27.9 32,32" :fill="`url(#sol-lit-${uid})`" />
-      <polygon points="16.6,16.6 22.2,27.9 32,32" :fill="`url(#sol-shade-${uid})`" />
-      <polygon points="16.6,16.6 27.9,22.2 32,32" :fill="`url(#sol-lit-${uid})`" />
-    </g>
+    <!-- Full-bleed sculpted 8-ray faceted Solaris star (rock-steady, zero spin) -->
+    <polygon points="32,1.5 27.3,20.7 32,32" :fill="`url(#sol-lit-${uid})`" />
+    <polygon points="32,1.5 36.7,20.7 32,32" :fill="`url(#sol-shade-${uid})`" />
+    <polygon points="50.4,13.6 36.7,20.7 32,32" :fill="`url(#sol-lit-${uid})`" />
+    <polygon points="50.4,13.6 43.3,27.3 32,32" :fill="`url(#sol-shade-${uid})`" />
+    <polygon points="62.5,32 43.3,27.3 32,32" :fill="`url(#sol-lit-${uid})`" />
+    <polygon points="62.5,32 43.3,36.7 32,32" :fill="`url(#sol-shade-${uid})`" />
+    <polygon points="50.4,50.4 43.3,36.7 32,32" :fill="`url(#sol-lit-${uid})`" />
+    <polygon points="50.4,50.4 36.7,43.3 32,32" :fill="`url(#sol-shade-${uid})`" />
+    <polygon points="32,62.5 36.7,43.3 32,32" :fill="`url(#sol-shade-${uid})`" />
+    <polygon points="32,62.5 27.3,43.3 32,32" :fill="`url(#sol-lit-${uid})`" />
+    <polygon points="13.6,50.4 27.3,43.3 32,32" :fill="`url(#sol-shade-${uid})`" />
+    <polygon points="13.6,50.4 20.7,36.7 32,32" :fill="`url(#sol-lit-${uid})`" />
+    <polygon points="1.5,32 20.7,36.7 32,32" :fill="`url(#sol-shade-${uid})`" />
+    <polygon points="1.5,32 20.7,27.3 32,32" :fill="`url(#sol-lit-${uid})`" />
+    <polygon points="13.6,13.6 20.7,27.3 32,32" :fill="`url(#sol-shade-${uid})`" />
+    <polygon points="13.6,13.6 27.3,20.7 32,32" :fill="`url(#sol-lit-${uid})`" />
   </svg>
 </template>
