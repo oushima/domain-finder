@@ -3,7 +3,7 @@ import type { Messages } from './types'
 export const ja: Messages = {
   app: {
     name: 'Solaris',
-    tagline: 'ドメイン検索',
+    tagline: 'ドメイン名検索',
     badge: 'LIVE RDAP · DNS',
     heroEyebrow: 'LIVE RDAP · WHOIS · DNS',
     heroTitle: 'ドメインの空き状況をチェック。',
@@ -41,6 +41,13 @@ export const ja: Messages = {
     wordOriginAny: 'すべて',
     wordOriginDictionary: '辞書の単語',
     wordOriginInvented: '造語',
+    definitionFilterLabel: '辞書定義',
+    definitionFilterAny: '定義すべて',
+    definitionFilterDefined: '定義あり',
+    definitionFilterUndefined: '定義なし',
+    definitionFilterSubtext:
+      '辞書・Wiktionaryに定義がある言葉だけ、または定義がない言葉だけに絞り込みます。',
+    checkingDefinitions: '定義を確認中',
     availabilityAll: 'すべて',
     availabilityAvailable: '取得可能',
     availabilityTaken: '取得済み',
@@ -151,6 +158,8 @@ export const ja: Messages = {
     chipSingleWord: '1単語のみ',
     chipRealWords: '辞書の単語',
     chipInventedWords: '造語',
+    chipHasDefinition: '定義あり',
+    chipNoDefinition: '定義なし',
     chipDna: '近い響き',
   },
   results: {

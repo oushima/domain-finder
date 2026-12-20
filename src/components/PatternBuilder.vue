@@ -400,6 +400,39 @@ function handleLoadPreset(preset: FilterPreset): void {
           </span>
         </button>
 
+        <div
+          class="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 space-y-2.5"
+        >
+          <div>
+            <p class="text-sm font-semibold text-[var(--ink-primary)]">
+              {{ t.filters.definitionFilterLabel }}
+            </p>
+            <p class="text-xs text-[var(--ink-muted)] mt-0.5 leading-relaxed">
+              {{ t.filters.definitionFilterSubtext }}
+            </p>
+          </div>
+          <div class="grid grid-cols-3 gap-1.5">
+            <button
+              v-for="opt in [
+                { id: 'any' as const, label: t.filters.definitionFilterAny },
+                { id: 'defined' as const, label: t.filters.definitionFilterDefined },
+                { id: 'undefined' as const, label: t.filters.definitionFilterUndefined },
+              ]"
+              :key="opt.id"
+              type="button"
+              class="h-9 px-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer truncate"
+              :class="
+                draft.definitionFilter === opt.id
+                  ? 'bg-[var(--accent-solar)]/14 border-[var(--accent-solar)]/60 text-[var(--ink-primary)]'
+                  : 'bg-[var(--bg-muted)]/60 border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)]'
+              "
+              @click="draft.definitionFilter = opt.id"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
+
         <button
           type="button"
           role="switch"

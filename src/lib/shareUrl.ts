@@ -56,6 +56,9 @@ export function buildShareUrl(state: SharedSearchState, baseHref: string): strin
   if (origin === 'dictionary') url.searchParams.set('origin', 'dictionary')
   else if (origin === 'invented') url.searchParams.set('origin', 'invented')
   if (r.soundFeel && r.soundFeel !== 'any') url.searchParams.set('feel', r.soundFeel)
+  if (r.definitionFilter && r.definitionFilter !== 'any') {
+    url.searchParams.set('def', r.definitionFilter)
+  }
   if (r.dnaMatch) url.searchParams.set('dna', '1')
   if (r.lettersOnly) url.searchParams.set('az', '1')
   if (r.pronounceableOnly) url.searchParams.set('pron', '1')
@@ -88,6 +91,7 @@ export function parseShareUrl(href: string): Partial<SharedSearchState> | null {
       'real',
       'origin',
       'feel',
+      'def',
       'dna',
       'az',
       'pron',
@@ -118,6 +122,8 @@ export function parseShareUrl(href: string): Partial<SharedSearchState> | null {
     const rawFeel = p.get('feel')
     rules.soundFeel =
       rawFeel === 'grounded' || rawFeel === 'crisp' || rawFeel === 'flowing' ? rawFeel : 'any'
+    const rawDef = p.get('def')
+    rules.definitionFilter = rawDef === 'defined' || rawDef === 'undefined' ? rawDef : 'any'
     rules.dnaMatch = p.get('dna') === '1'
     rules.lettersOnly = p.get('az') === '1'
     rules.pronounceableOnly = p.get('pron') === '1'

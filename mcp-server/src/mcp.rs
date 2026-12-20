@@ -10,14 +10,16 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::currency::CurrencyConverter;
 use crate::definitions::{
-    DefinitionCache, WordDefinition, is_inflection_definition, lookup_word_definition,
+    DefinitionCache, WordDefinition, batch_lookup_definitions, is_inflection_definition,
+    lookup_word_definition,
 };
 use crate::dictionaries::DictionaryStore;
 use crate::error::{Result, SolarisError};
 use crate::handles::check_handles;
 use crate::languages::world_languages;
 use crate::patterns::{
-    PatternRules, SoundFeel, extract_explicit_tld, matches_sound_feel, sanitize_stem,
+    DefinitionFilter, PatternRules, SoundFeel, extract_explicit_tld, matches_sound_feel,
+    sanitize_stem,
 };
 use crate::scanner::{AvailabilityStatus, CheckOutcome, DomainScanner};
 use crate::similarity::{
@@ -388,6 +390,7 @@ impl SolarisServer {
             similarity_axes: Vec<SimilarityAxis>,
             similarity_scope: SimilarityLangScope,
             sound_feel: Option<SoundFeel>,
+            definition_filter: Option<DefinitionFilter>,
             rules: PatternRules,
             availability: Option<String>,
             include_taken: bool,
@@ -419,6 +422,12 @@ impl SolarisServer {
         {
             input.rules.sound_feel = feel;
         }
+        if let Some(df) = input.definition_filter
+            && input.rules.definition_filter == DefinitionFilter::Any
+        {
+            input.rules.definition_filter = df;
+        }
+        let def_filter = input.rules.definition_filter;
 
         let mut tlds = if input.tlds.is_empty() {
             DEFAULT_TLDS.iter().map(|s| (*s).to_string()).collect()
@@ -671,11 +680,16 @@ impl SolarisServer {
         };
 
         // Determine which rows need local definition lookup:
-        // - If `headwords_only` or `export_path` is set with `include_definitions`, enrich ALL matching
-        //   rows locally in Rust with bounded concurrency (12) — zero LLM tokens spent during enrichment!
+        // - If `definition_filter != Any`, `headwords_only`, or `export_path` is set, enrich ALL
+        //   matching rows locally in Rust via the 50-title MediaWiki batch API (zero rate limits,
+        //   zero LLM tokens spent during enrichment!).
         // - Otherwise only enrich the top `max_results` rows returned inline.
-        let enrich_all = input.headwords_only || input.export_path.is_some();
-        let need_defs = input.include_definitions || input.headwords_only;
+        let enrich_all = def_filter != DefinitionFilter::Any
+            || input.headwords_only
+            || input.export_path.is_some();
+        let need_defs = input.include_definitions
+            || input.headwords_only
+            || def_filter != DefinitionFilter::Any;
         let working_rows: Vec<RankedRowInternal> = if enrich_all {
             all_matching
         } else {
@@ -683,40 +697,55 @@ impl SolarisServer {
         };
 
         let defs: Vec<Option<String>> = if need_defs && !working_rows.is_empty() {
-            let langs_shared = input.languages.clone();
-            let mut indexed: Vec<(usize, Option<String>)> =
-                stream::iter(working_rows.iter().enumerate())
-                    .map(|(idx, row)| {
-                        let mut pref = Vec::new();
-                        if let Some(l) = &row.language {
-                            pref.push(l.clone());
-                        }
-                        for l in &langs_shared {
-                            if !pref.contains(l) {
+            if working_rows.len() > 25 {
+                let stems: Vec<String> = working_rows.iter().map(|r| r.stem.clone()).collect();
+                let batch_map =
+                    batch_lookup_definitions(&self.client, &stems, &input.languages).await;
+                working_rows
+                    .iter()
+                    .map(|r| batch_map.get(&r.stem).cloned().flatten())
+                    .collect()
+            } else {
+                let langs_shared = input.languages.clone();
+                let mut indexed: Vec<(usize, Option<String>)> =
+                    stream::iter(working_rows.iter().enumerate())
+                        .map(|(idx, row)| {
+                            let mut pref = Vec::new();
+                            if let Some(l) = &row.language {
                                 pref.push(l.clone());
                             }
-                        }
-                        let client = self.client.clone();
-                        let cache = self.def_cache.clone();
-                        let stem = row.stem.clone();
-                        async move {
-                            let d = lookup_word_definition(&client, &cache, &stem, &pref)
-                                .await
-                                .and_then(|w| summarize_def(&w));
-                            (idx, d)
-                        }
-                    })
-                    .buffer_unordered(12)
-                    .collect()
-                    .await;
-            indexed.sort_by_key(|(idx, _)| *idx);
-            indexed.into_iter().map(|(_, d)| d).collect()
+                            for l in &langs_shared {
+                                if !pref.contains(l) {
+                                    pref.push(l.clone());
+                                }
+                            }
+                            let client = self.client.clone();
+                            let cache = self.def_cache.clone();
+                            let stem = row.stem.clone();
+                            async move {
+                                let d = lookup_word_definition(&client, &cache, &stem, &pref)
+                                    .await
+                                    .and_then(|w| summarize_def(&w));
+                                (idx, d)
+                            }
+                        })
+                        .buffer_unordered(12)
+                        .collect()
+                        .await;
+                indexed.sort_by_key(|(idx, _)| *idx);
+                indexed.into_iter().map(|(_, d)| d).collect()
+            }
         } else {
             vec![None; working_rows.len()]
         };
 
         let mut full_rows: Vec<CompactDomainRow> = Vec::with_capacity(working_rows.len());
         for (row, def) in working_rows.into_iter().zip(defs) {
+            match def_filter {
+                DefinitionFilter::Defined if def.is_none() => continue,
+                DefinitionFilter::Undefined if def.is_some() => continue,
+                _ => {}
+            }
             if input.headwords_only {
                 let Some(ref d) = def else {
                     continue;
@@ -862,6 +891,7 @@ impl SolarisServer {
             scope: SimilarityLangScope,
             languages: Vec<String>,
             sound_feel: SoundFeel,
+            definition_filter: DefinitionFilter,
             limit: Option<usize>,
             max_results: Option<usize>,
             check_availability: bool,
@@ -979,7 +1009,9 @@ impl SolarisServer {
             .filter(|o| o.status == AvailabilityStatus::Available)
             .count();
 
-        let projected: Vec<_> = matches
+        let need_sim_defs =
+            input.include_definitions || input.definition_filter != DefinitionFilter::Any;
+        let candidates_for_defs: Vec<_> = matches
             .into_iter()
             .filter(|m| {
                 if !input.check_availability || !input.available_only {
@@ -989,32 +1021,53 @@ impl SolarisServer {
                     .get(&m.stem)
                     .is_some_and(|o| o.status == AvailabilityStatus::Available)
             })
-            .take(max_results)
+            .take(if input.definition_filter == DefinitionFilter::Any {
+                max_results
+            } else {
+                pool_limit.min(120)
+            })
             .collect();
 
-        let defs: Vec<Option<String>> = if input.include_definitions && !projected.is_empty() {
-            let futs = projected.iter().map(|m| {
-                let mut pref = Vec::new();
-                if let Some(l) = &m.language {
-                    pref.push(l.clone());
-                }
-                let client = self.client.clone();
-                let cache = self.def_cache.clone();
-                let stem = m.stem.clone();
-                async move {
-                    lookup_word_definition(&client, &cache, &stem, &pref)
-                        .await
-                        .and_then(|d| summarize_def(&d))
-                }
-            });
-            join_all(futs).await
+        let defs: Vec<Option<String>> = if need_sim_defs && !candidates_for_defs.is_empty() {
+            if candidates_for_defs.len() > 25 {
+                let stems: Vec<String> =
+                    candidates_for_defs.iter().map(|m| m.stem.clone()).collect();
+                let batch_map =
+                    batch_lookup_definitions(&self.client, &stems, &input.languages).await;
+                candidates_for_defs
+                    .iter()
+                    .map(|m| batch_map.get(&m.stem).cloned().flatten())
+                    .collect()
+            } else {
+                let futs = candidates_for_defs.iter().map(|m| {
+                    let mut pref = Vec::new();
+                    if let Some(l) = &m.language {
+                        pref.push(l.clone());
+                    }
+                    let client = self.client.clone();
+                    let cache = self.def_cache.clone();
+                    let stem = m.stem.clone();
+                    async move {
+                        lookup_word_definition(&client, &cache, &stem, &pref)
+                            .await
+                            .and_then(|d| summarize_def(&d))
+                    }
+                });
+                join_all(futs).await
+            }
         } else {
-            vec![None; projected.len()]
+            vec![None; candidates_for_defs.len()]
         };
 
-        let rows: Vec<CompactSimilarRow> = projected
+        let rows: Vec<CompactSimilarRow> = candidates_for_defs
             .into_iter()
             .zip(defs)
+            .filter(|(_, def)| match input.definition_filter {
+                DefinitionFilter::Defined => def.is_some(),
+                DefinitionFilter::Undefined => def.is_none(),
+                DefinitionFilter::Any => true,
+            })
+            .take(max_results)
             .map(|(m, def)| {
                 let chk = avail_map.get(&m.stem);
                 CompactSimilarRow {
@@ -1467,6 +1520,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     "similarity_axes": { "type": "array", "items": { "type": "string", "enum": ["look", "sound", "meaning"] } },
                     "similarity_scope": { "type": "string", "enum": ["all", "selected"] },
                     "sound_feel": { "type": "string", "enum": ["any", "grounded", "crisp", "flowing"], "description": "'grounded' avoids airy/fairy endings and keeps weighty classic sounds." },
+                    "definition_filter": { "type": "string", "enum": ["any", "defined", "undefined"], "description": "'defined' keeps only words with a live dictionary definition; 'undefined' keeps only words without one." },
                     "rules": {
                         "type": "object",
                         "properties": {
@@ -1491,6 +1545,7 @@ pub fn tool_definitions() -> Vec<Value> {
                             "real_words_only": { "type": "boolean" },
                             "word_origin": { "type": "string", "enum": ["any", "dictionary", "invented"] },
                             "sound_feel": { "type": "string", "enum": ["any", "grounded", "crisp", "flowing"] },
+                            "definition_filter": { "type": "string", "enum": ["any", "defined", "undefined"] },
                             "letters_only": { "type": "boolean" },
                             "pronounceable_only": { "type": "boolean" },
                             "wildcard": { "type": "string" }
@@ -1524,6 +1579,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     "scope": { "type": "string", "enum": ["all", "selected"] },
                     "languages": { "type": "array", "items": { "type": "string" } },
                     "sound_feel": { "type": "string", "enum": ["any", "grounded", "crisp", "flowing"] },
+                    "definition_filter": { "type": "string", "enum": ["any", "defined", "undefined"] },
                     "limit": { "type": "integer", "description": "Internal search depth (10-260)." },
                     "max_results": { "type": "integer", "description": "Max returned rows (1-50, default 20)." },
                     "check_availability": { "type": "boolean" },

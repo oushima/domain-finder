@@ -19,7 +19,7 @@ import { enUS } from '../src/i18n/en'
 import { ja } from '../src/i18n/ja'
 import { nl } from '../src/i18n/nl'
 import { convertFromUsd, formatPrice } from '../src/lib/currency'
-import { isInflectionDefinition, stripHtml } from '../src/lib/definitions'
+import { extractWikitextGloss, isInflectionDefinition, stripHtml } from '../src/lib/definitions'
 import { buildHandleSkeleton, HANDLE_PLATFORMS } from '../src/lib/handles'
 import { WORLD_LANGUAGES } from '../src/lib/languages'
 import { buildShareUrl, parseShareUrl } from '../src/lib/shareUrl'
@@ -397,5 +397,29 @@ describe('Native localization parity & PWA version hash', () => {
     expect(handles.map((h) => h.platform)).toContain('Bluesky')
     expect(handles.find((h) => h.platform === 'GitHub')?.status).toBe('checking')
     expect(handles.find((h) => h.platform === 'X')?.status).toBe('manual_check')
+
+    // Verify definitionFilter rule counting, URL round-trip, and wikitext gloss extraction
+    const defRules = createEmptyRules()
+    defRules.definitionFilter = 'defined'
+    expect(countActiveRules(defRules)).toBe(1)
+    const defUrl = buildShareUrl(
+      { query: 'solis', tlds: ['com'], vibe: 'any', rules: defRules },
+      'https://example.com/',
+    )
+    expect(parseShareUrl(defUrl)?.rules?.definitionFilter).toBe('defined')
+
+    const undefRules = createEmptyRules()
+    undefRules.definitionFilter = 'undefined'
+    const undefUrl = buildShareUrl(
+      { query: 'solis', tlds: ['com'], vibe: 'any', rules: undefRules },
+      'https://example.com/',
+    )
+    expect(parseShareUrl(undefUrl)?.rules?.definitionFilter).toBe('undefined')
+
+    const sampleWiki =
+      '==Latin==\n===Noun===\n# {{lb|la|classical}} [[eclogue]], a chosen [[poem]]\n==English==\n===Noun===\n# test'
+    expect(extractWikitextGloss(sampleWiki, ['la'])).toBe(
+      '(Noun) (classical) eclogue, a chosen poem',
+    )
   })
 })

@@ -3,7 +3,7 @@ import type { Messages } from './types'
 export const enUS: Messages = {
   app: {
     name: 'Solaris',
-    tagline: 'Domain Finder',
+    tagline: 'Domain Name Search',
     badge: 'LIVE RDAP · DNS',
     heroEyebrow: 'LIVE RDAP · WHOIS · DNS',
     heroTitle: 'Check domain availability.',
@@ -42,6 +42,13 @@ export const enUS: Messages = {
     wordOriginAny: 'All words',
     wordOriginDictionary: 'Dictionary',
     wordOriginInvented: 'Invented',
+    definitionFilterLabel: 'Definitions',
+    definitionFilterAny: 'Any definition',
+    definitionFilterDefined: 'Has definition',
+    definitionFilterUndefined: 'No definition',
+    definitionFilterSubtext:
+      'Only show words that have a live dictionary definition, or the opposite (no definition).',
+    checkingDefinitions: 'Checking definitions',
     availabilityAll: 'All',
     availabilityAvailable: 'Available',
     availabilityTaken: 'Taken',
@@ -156,6 +163,8 @@ export const enUS: Messages = {
     chipSingleWord: 'single word',
     chipRealWords: 'dictionary',
     chipInventedWords: 'invented',
+    chipHasDefinition: 'has definition',
+    chipNoDefinition: 'no definition',
     chipDna: 'close match',
   },
   results: {

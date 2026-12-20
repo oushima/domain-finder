@@ -9,6 +9,8 @@ export type WordOrigin = 'any' | 'dictionary' | 'invented'
 
 export type SoundFeel = 'any' | 'grounded' | 'crisp' | 'flowing'
 
+export type DefinitionFilter = 'any' | 'defined' | 'undefined'
+
 export interface PatternRules {
   contains: string[]
   excludes: string[]
@@ -21,6 +23,7 @@ export interface PatternRules {
   realWordsOnly: boolean
   wordOrigin: WordOrigin
   soundFeel: SoundFeel
+  definitionFilter: DefinitionFilter
   dnaMatch: boolean
   lettersOnly: boolean
   pronounceableOnly: boolean
@@ -40,6 +43,7 @@ export function createEmptyRules(): PatternRules {
     realWordsOnly: false,
     wordOrigin: 'any',
     soundFeel: 'any',
+    definitionFilter: 'any',
     dnaMatch: false,
     lettersOnly: false,
     pronounceableOnly: false,
@@ -214,6 +218,7 @@ export function countActiveRules(rules: PatternRules): number {
   if (rules.pronounceableOnly) count++
   if (resolveWordOrigin(rules) !== 'any') count++
   if (rules.soundFeel && rules.soundFeel !== 'any') count++
+  if (rules.definitionFilter && rules.definitionFilter !== 'any') count++
   if (rules.dnaMatch) count++
   return count
 }

@@ -40,6 +40,12 @@ export interface Messages {
     wordOriginAny: string
     wordOriginDictionary: string
     wordOriginInvented: string
+    definitionFilterLabel: string
+    definitionFilterAny: string
+    definitionFilterDefined: string
+    definitionFilterUndefined: string
+    definitionFilterSubtext: string
+    checkingDefinitions: string
     availabilityAll: string
     availabilityAvailable: string
     availabilityTaken: string
@@ -150,6 +156,8 @@ export interface Messages {
     chipSingleWord: string
     chipRealWords: string
     chipInventedWords: string
+    chipHasDefinition: string
+    chipNoDefinition: string
     chipDna: string
   }
   results: {

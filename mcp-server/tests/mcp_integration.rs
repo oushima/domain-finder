@@ -270,6 +270,26 @@ async fn mcp_protocol_handles_initialize_tools_and_resources() {
         .as_array()
         .expect("tools array");
     assert_eq!(tools.len(), 10);
+    let search_schema = tools
+        .iter()
+        .find(|t| t["name"] == "search_domains")
+        .expect("search_domains schema");
+    assert!(
+        search_schema["inputSchema"]["properties"]
+            .get("definition_filter")
+            .is_some(),
+        "search_domains must expose definition_filter parity with Web App"
+    );
+    let sim_schema = tools
+        .iter()
+        .find(|t| t["name"] == "find_similar_words")
+        .expect("find_similar_words schema");
+    assert!(
+        sim_schema["inputSchema"]["properties"]
+            .get("definition_filter")
+            .is_some(),
+        "find_similar_words must expose definition_filter parity with Web App"
+    );
 
     // 4. tools/call list_languages with filter + token-efficiency check (minified, zero structuredContent dup)
     let lang_resp = server

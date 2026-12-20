@@ -45,6 +45,8 @@ export interface DomainResult {
   vibe: StyleTone
   matchHint?: string
   language?: string
+  hasDefinition?: boolean
+  definitionSummary?: string
   wholesaleUsd: number
   renewalUsd: number
 }

@@ -3,7 +3,7 @@ import type { Messages } from './types'
 export const nl: Messages = {
   app: {
     name: 'Solaris',
-    tagline: 'Domeinzoeker',
+    tagline: 'Domeinnaam zoeken',
     badge: 'LIVE RDAP · DNS',
     heroEyebrow: 'LIVE RDAP · WHOIS · DNS',
     heroTitle: 'Check direct welke domeinen vrij zijn.',
@@ -42,6 +42,13 @@ export const nl: Messages = {
     wordOriginAny: 'Alle woorden',
     wordOriginDictionary: 'Woordenboek',
     wordOriginInvented: 'Verzonnen',
+    definitionFilterLabel: 'Definities',
+    definitionFilterAny: 'Alle betekenissen',
+    definitionFilterDefined: 'Met definitie',
+    definitionFilterUndefined: 'Zonder definitie',
+    definitionFilterSubtext:
+      'Toon alleen woorden met een live woordenboekdefinitie, of juist zonder definitie.',
+    checkingDefinitions: 'Definities ophalen',
     availabilityAll: 'Alles',
     availabilityAvailable: 'Vrij',
     availabilityTaken: 'Bezet',
@@ -156,6 +163,8 @@ export const nl: Messages = {
     chipSingleWord: 'enkel woord',
     chipRealWords: 'woordenboek',
     chipInventedWords: 'verzonnen',
+    chipHasDefinition: 'met definitie',
+    chipNoDefinition: 'zonder definitie',
     chipDna: 'gelijke klank',
   },
   results: {

@@ -1,4 +1,4 @@
-# Solaris
+# Solaris Domain Name Search
 
 Live app: https://oushima.github.io/solaris-domain-name-search/
 

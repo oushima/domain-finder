@@ -272,3 +272,205 @@ export async function lookupWordDefinition(
     signal?.removeEventListener('abort', onAbort)
   }
 }
+
+export interface BatchDefinitionPresence {
+  hasDefinition: boolean
+  summary?: string
+}
+
+const batchPresenceCache = new Map<string, BatchDefinitionPresence>()
+
+const LANG_NAME_BY_CODE: Record<string, string> = {
+  en: 'English',
+  la: 'Latin',
+  el: 'Greek',
+  nl: 'Dutch',
+  ja: 'Japanese',
+  fr: 'French',
+  de: 'German',
+  es: 'Spanish',
+  it: 'Italian',
+  pt: 'Portuguese',
+  sv: 'Swedish',
+  no: 'Norwegian',
+  da: 'Danish',
+  fi: 'Finnish',
+  pl: 'Polish',
+  ru: 'Russian',
+  tr: 'Turkish',
+  ar: 'Arabic',
+  he: 'Hebrew',
+  ko: 'Korean',
+  zh: 'Chinese',
+  hi: 'Hindi',
+  sa: 'Sanskrit',
+}
+
+function cleanWikiGloss(raw: string): string {
+  return raw
+    .replace(/\{\{lb\|[^|}]+\|([^}]+)\}\}/g, (_, tags: string) => `(${tags.replace(/\|/g, ', ')})`)
+    .replace(/\{\{(?:inflection of|form of)\|[^|}]+\|([^|}]+)[^}]*\}\}/g, 'inflection of $1')
+    .replace(
+      /\{\{(?:alt form|alternative form of|alt spelling of)\|[^|}]+\|([^|}]+)[^}]*\}\}/g,
+      'alternative form of $1',
+    )
+    .replace(/\{\{(?:l|m)\|[^|}]+\|([^|}]+)[^}]*\}\}/g, '$1')
+    .replace(/\{\{gloss\|([^}]+)\}\}/g, '($1)')
+    .replace(/\{\{taxlink\|([^|}]+)[^}]*\}\}/g, '$1')
+    .replace(/\{\{[^}]+\}\}/g, '')
+    .replace(/\[\[[^\]|]+\|([^\]]+)\]\]/g, '$1')
+    .replace(/\[\[([^\]]+)\]\]/g, '$1')
+    .replace(/'{2,}/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s,;:-]+|[\s,;:-]+$/g, '')
+    .trim()
+}
+
+export function extractWikitextGloss(
+  wikitext: string,
+  preferredLangCodes: string[] = [],
+): string | undefined {
+  if (!wikitext) return undefined
+
+  const preferredNames = preferredLangCodes
+    .map((c) => LANG_NAME_BY_CODE[c.toLowerCase()])
+    .filter((n): n is string => Boolean(n))
+  if (!preferredNames.includes('English')) preferredNames.push('English')
+
+  const pickSection = (): string => {
+    for (const langName of preferredNames) {
+      const re = new RegExp(`==\\s*${langName}\\s*==\\n([\\s\\S]*?)(?:\\n==[^=]|$)`)
+      const m = re.exec(wikitext)
+      if (m?.[1]) return m[1]
+    }
+    return wikitext
+  }
+
+  const section = pickSection()
+  const posRe =
+    /===\s*(Noun|Verb|Adjective|Adverb|Proper noun|Interjection|Conjunction|Pronoun|Particle|Determiner|Participle)\s*===\n([\s\S]*?)(?:\n===|$)/
+  const posMatch = posRe.exec(section)
+  const pos = posMatch?.[1] ?? ''
+  const body = posMatch?.[2] ?? section
+
+  for (const line of body.split('\n')) {
+    if (line.startsWith('# ') && !line.startsWith('#:') && !line.startsWith('#*')) {
+      const gloss = cleanWikiGloss(line.slice(2))
+      if (gloss.length >= 3) {
+        const prefixed = pos ? `(${pos}) ${gloss}` : gloss
+        return prefixed.length > 115 ? `${prefixed.slice(0, 114)}…` : prefixed
+      }
+    }
+  }
+  return undefined
+}
+
+interface MediaWikiBatchResponse {
+  query?: {
+    pages?: Record<
+      string,
+      {
+        title?: string
+        missing?: string
+        revisions?: Array<{
+          slots?: {
+            main?: {
+              '*'?: string
+            }
+          }
+        }>
+      }
+    >
+  }
+}
+
+/**
+ * Checks dictionary definition presence & concise glosses for up to hundreds of domain stems
+ * using Wikimedia's 50-title batch API (CORS-enabled via `origin=*`), avoiding rate limits.
+ */
+export async function batchCheckDefinitions(
+  stems: string[],
+  preferredLangCodes: string[] = [],
+  signal?: AbortSignal,
+): Promise<Map<string, BatchDefinitionPresence>> {
+  const out = new Map<string, BatchDefinitionPresence>()
+  const langKey = preferredLangCodes.slice().sort().join(',')
+  const toFetch: string[] = []
+  const seen = new Set<string>()
+
+  for (const raw of stems) {
+    const clean = raw.trim().toLowerCase()
+    if (!clean || !/^[a-z]+$/.test(clean) || clean.length < 2) {
+      if (clean) out.set(clean, { hasDefinition: false })
+      continue
+    }
+    if (seen.has(clean)) continue
+    seen.add(clean)
+    const cacheKey = `${clean}:${langKey}`
+    const cached = batchPresenceCache.get(cacheKey)
+    if (cached) {
+      out.set(clean, cached)
+      continue
+    }
+    const existingDef = memoryDefs.get(cacheKey)
+    if (existingDef !== undefined) {
+      const first = existingDef?.senses[0]
+      const summary = first
+        ? `${first.partOfSpeech ? `(${first.partOfSpeech}) ` : ''}${first.definition}`.slice(0, 115)
+        : undefined
+      const entry: BatchDefinitionPresence = { hasDefinition: Boolean(existingDef), summary }
+      batchPresenceCache.set(cacheKey, entry)
+      out.set(clean, entry)
+      continue
+    }
+    toFetch.push(clean)
+  }
+
+  for (let i = 0; i < toFetch.length && !signal?.aborted; i += 50) {
+    const chunk = toFetch.slice(i, i + 50)
+    const params = new URLSearchParams({
+      action: 'query',
+      titles: chunk.join('|'),
+      prop: 'revisions',
+      rvprop: 'content',
+      rvslots: 'main',
+      format: 'json',
+      origin: '*',
+    })
+    try {
+      const res = await fetch(`https://en.wiktionary.org/w/api.php?${params.toString()}`, {
+        signal,
+        headers: { Accept: 'application/json' },
+      })
+      if (!res.ok) continue
+      const data = (await res.json()) as MediaWikiBatchResponse
+      const pages = Object.values(data.query?.pages ?? {})
+      const foundTitles = new Set<string>()
+      for (const page of pages) {
+        const title = (page.title ?? '').toLowerCase()
+        if (!title) continue
+        foundTitles.add(title)
+        const content = page.revisions?.[0]?.slots?.main?.['*'] ?? ''
+        const missing = page.missing !== undefined || !content
+        const summary = missing ? undefined : extractWikitextGloss(content, preferredLangCodes)
+        const entry: BatchDefinitionPresence = {
+          hasDefinition: !missing && Boolean(summary),
+          summary,
+        }
+        batchPresenceCache.set(`${title}:${langKey}`, entry)
+        out.set(title, entry)
+      }
+      for (const word of chunk) {
+        if (!foundTitles.has(word)) {
+          const entry: BatchDefinitionPresence = { hasDefinition: false }
+          batchPresenceCache.set(`${word}:${langKey}`, entry)
+          out.set(word, entry)
+        }
+      }
+    } catch {
+      if (signal?.aborted) break
+    }
+  }
+
+  return out
+}

@@ -318,9 +318,302 @@ pub fn is_inflection_definition(text: &str) -> bool {
     MARKERS.iter().any(|m| lower.contains(m))
 }
 
+#[derive(Debug, Deserialize)]
+struct MwBatchResponse {
+    query: Option<MwBatchQuery>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MwBatchQuery {
+    pages: Option<HashMap<String, MwBatchPage>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MwBatchPage {
+    title: Option<String>,
+    missing: Option<serde_json::Value>,
+    revisions: Option<Vec<MwBatchRevision>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MwBatchRevision {
+    slots: Option<MwBatchSlots>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MwBatchSlots {
+    main: Option<MwBatchMain>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MwBatchMain {
+    #[serde(rename = "*")]
+    content: Option<String>,
+}
+
+fn lang_code_to_wikt_heading(code: &str) -> Option<&'static str> {
+    match code.to_ascii_lowercase().as_str() {
+        "en" => Some("English"),
+        "la" => Some("Latin"),
+        "el" => Some("Greek"),
+        "nl" => Some("Dutch"),
+        "ja" => Some("Japanese"),
+        "fr" => Some("French"),
+        "de" => Some("German"),
+        "es" => Some("Spanish"),
+        "it" => Some("Italian"),
+        "pt" => Some("Portuguese"),
+        "sv" => Some("Swedish"),
+        "no" => Some("Norwegian"),
+        "da" => Some("Danish"),
+        "fi" => Some("Finnish"),
+        "pl" => Some("Polish"),
+        "ru" => Some("Russian"),
+        "tr" => Some("Turkish"),
+        "ar" => Some("Arabic"),
+        "he" => Some("Hebrew"),
+        "ko" => Some("Korean"),
+        "zh" => Some("Chinese"),
+        "hi" => Some("Hindi"),
+        "sa" => Some("Sanskrit"),
+        _ => None,
+    }
+}
+
+fn clean_wikitext_gloss(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if i + 1 < bytes.len() && bytes[i] == b'{' && bytes[i + 1] == b'{' {
+            let start = i + 2;
+            let mut depth = 1usize;
+            let mut j = start;
+            while j + 1 < bytes.len() && depth > 0 {
+                if bytes[j] == b'{' && bytes[j + 1] == b'{' {
+                    depth += 1;
+                    j += 2;
+                } else if bytes[j] == b'}' && bytes[j + 1] == b'}' {
+                    depth -= 1;
+                    j += 2;
+                } else {
+                    j += 1;
+                }
+            }
+            let inner = &raw[start..j.saturating_sub(2)];
+            let parts: Vec<&str> = inner.split('|').collect();
+            let tpl = parts.first().map(|s| s.trim().to_ascii_lowercase());
+            match tpl.as_deref() {
+                Some("lb") if parts.len() >= 3 => {
+                    out.push('(');
+                    out.push_str(&parts[2..].join(", "));
+                    out.push(')');
+                }
+                Some("inflection of" | "form of") if parts.len() >= 3 => {
+                    out.push_str("inflection of ");
+                    out.push_str(parts[2].trim());
+                }
+                Some("alt form" | "alternative form of" | "alt spelling of")
+                    if parts.len() >= 3 =>
+                {
+                    out.push_str("alternative form of ");
+                    out.push_str(parts[2].trim());
+                }
+                Some("l" | "m") if parts.len() >= 3 => {
+                    out.push_str(parts[2].trim());
+                }
+                Some("gloss") if parts.len() >= 2 => {
+                    out.push('(');
+                    out.push_str(parts[1].trim());
+                    out.push(')');
+                }
+                Some("taxlink") if parts.len() >= 2 => {
+                    out.push_str(parts[1].trim());
+                }
+                _ => {}
+            }
+            i = j;
+            continue;
+        }
+        if i + 1 < bytes.len() && bytes[i] == b'[' && bytes[i + 1] == b'[' {
+            let start = i + 2;
+            if let Some(rel_end) = raw[start..].find("]]") {
+                let inner = &raw[start..start + rel_end];
+                let text = inner.rsplit('|').next().unwrap_or(inner);
+                out.push_str(text);
+                i = start + rel_end + 2;
+                continue;
+            }
+        }
+        if let Some(ch) = raw[i..].chars().next() {
+            if ch != '\'' {
+                out.push(ch);
+            }
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim_matches(|c: char| matches!(c, ' ' | ',' | ';' | ':' | '-'))
+        .to_string()
+}
+
+/// Extracts a concise 1-line `(POS) gloss` from Wiktionary wikitext, prioritizing `preferred_langs`.
+#[must_use]
+pub fn extract_wikitext_gloss(wikitext: &str, preferred_langs: &[String]) -> Option<String> {
+    const POS_HEADINGS: &[&str] = &[
+        "Noun",
+        "Verb",
+        "Adjective",
+        "Adverb",
+        "Proper noun",
+        "Interjection",
+        "Conjunction",
+        "Pronoun",
+        "Particle",
+        "Determiner",
+        "Participle",
+    ];
+    if wikitext.is_empty() {
+        return None;
+    }
+
+    let mut headings: Vec<&str> = preferred_langs
+        .iter()
+        .filter_map(|c| lang_code_to_wikt_heading(c))
+        .collect();
+    if !headings.contains(&"English") {
+        headings.push("English");
+    }
+
+    let section = headings
+        .iter()
+        .find_map(|h| {
+            let marker = format!("=={h}==");
+            let spaced = format!("== {h} ==");
+            let start = wikitext
+                .find(&marker)
+                .map(|p| p + marker.len())
+                .or_else(|| wikitext.find(&spaced).map(|p| p + spaced.len()))?;
+            let rest = &wikitext[start..];
+            let end = rest
+                .find("\n==")
+                .filter(|&pos| !rest[pos + 3..].starts_with('='))
+                .unwrap_or(rest.len());
+            Some(&rest[..end])
+        })
+        .unwrap_or(wikitext);
+
+    let mut current_pos: Option<&str> = None;
+    for line in section.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("===") && trimmed.ends_with("===") {
+            let inner = trimmed.trim_matches('=').trim();
+            current_pos = POS_HEADINGS.iter().copied().find(|&p| p == inner);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("# ")
+            && !rest.starts_with(':')
+            && !rest.starts_with('*')
+        {
+            let gloss = clean_wikitext_gloss(rest);
+            if gloss.len() >= 3 {
+                let prefixed = match current_pos {
+                    Some(pos) => format!("({pos}) {gloss}"),
+                    None => gloss,
+                };
+                if prefixed.chars().count() <= 115 {
+                    return Some(prefixed);
+                }
+                let mut truncated: String = prefixed.chars().take(114).collect();
+                truncated.push('…');
+                return Some(truncated);
+            }
+        }
+    }
+    None
+}
+
+/// Batched Wiktionary definition lookup (50 titles per HTTP request) so filtering large
+/// sweeps by `definition_filter` (`defined`/`undefined`) or `headwords_only` runs fast with zero 429s.
+pub async fn batch_lookup_definitions(
+    client: &reqwest::Client,
+    stems: &[String],
+    preferred_langs: &[String],
+) -> HashMap<String, Option<String>> {
+    let mut out: HashMap<String, Option<String>> = HashMap::new();
+    let mut unique: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    for raw in stems {
+        let clean = raw.trim().to_ascii_lowercase();
+        if clean.len() < 2 || !clean.bytes().all(|b| b.is_ascii_lowercase()) {
+            if !clean.is_empty() {
+                out.insert(clean, None);
+            }
+            continue;
+        }
+        if seen.insert(clean.clone()) {
+            unique.push(clean);
+        }
+    }
+
+    for chunk in unique.chunks(50) {
+        let titles = chunk.join("|");
+        let url = format!(
+            "https://en.wiktionary.org/w/api.php?action=query&titles={}&prop=revisions&rvprop=content&rvslots=main&format=json",
+            urlencoding::encode(&titles)
+        );
+        let Ok(res) = client
+            .get(&url)
+            .timeout(Duration::from_millis(8000))
+            .send()
+            .await
+        else {
+            continue;
+        };
+        if !res.status().is_success() {
+            continue;
+        }
+        let Ok(payload) = res.json::<MwBatchResponse>().await else {
+            continue;
+        };
+        let mut found_titles: HashSet<String> = HashSet::new();
+        if let Some(pages) = payload.query.and_then(|q| q.pages) {
+            for page in pages.into_values() {
+                let Some(title) = page.title.map(|t| t.to_ascii_lowercase()) else {
+                    continue;
+                };
+                found_titles.insert(title.clone());
+                let gloss = if page.missing.is_some() {
+                    None
+                } else {
+                    page.revisions
+                        .and_then(|mut r| r.pop())
+                        .and_then(|r| r.slots)
+                        .and_then(|s| s.main)
+                        .and_then(|m| m.content)
+                        .and_then(|wt| extract_wikitext_gloss(&wt, preferred_langs))
+                };
+                out.insert(title, gloss);
+            }
+        }
+        for w in chunk {
+            if !found_titles.contains(w) {
+                out.entry(w.clone()).or_insert(None);
+            }
+        }
+    }
+
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_inflection_definition;
+    use super::{extract_wikitext_gloss, is_inflection_definition};
 
     #[test]
     fn detects_inflection_vs_standalone_headword() {
@@ -332,5 +625,14 @@ mod tests {
         assert!(!is_inflection_definition(
             "(Noun) a mediator , arbiter , umpire"
         ));
+    }
+
+    #[test]
+    fn extracts_preferred_language_wikitext_gloss() {
+        let wt = "==Latin==\n===Noun===\n# {{lb|la|classical}} [[eclogue]], a chosen [[poem]]\n==English==\n===Noun===\n# fallback";
+        assert_eq!(
+            extract_wikitext_gloss(wt, &["la".to_string()]).as_deref(),
+            Some("(Noun) (classical) eclogue, a chosen poem")
+        );
     }
 }

@@ -45,6 +45,7 @@ import {
   hasAnyRules,
   resolveWordOrigin,
   sanitizeStem,
+  type DefinitionFilter,
   type PatternRules,
   type SoundFeel,
   type WordOrigin,
@@ -74,6 +75,7 @@ import {
   saveWorkspaceState,
   type FilterPreset,
 } from './lib/db'
+import { batchCheckDefinitions } from './lib/definitions'
 import { MOTION, pressSpring, springTo } from './lib/motion'
 import { buildShareUrl, parseShareUrl } from './lib/shareUrl'
 import type { SimilarityAxis, SimilarityLangScope } from './lib/similarity'
@@ -99,6 +101,7 @@ const results = ref<DomainResult[]>([])
 const lastTopPicks = ref<DomainResult[]>([])
 const isScanning = ref(false)
 const showStopButton = ref(false)
+const isCheckingDefinitions = ref(false)
 const hasSearched = ref(false)
 const searchFocused = ref(false)
 const scrolled = ref(false)
@@ -130,6 +133,8 @@ const searchBoxRef = ref<HTMLFormElement | null>(null)
 const scanRibbonRef = ref<HTMLDivElement | null>(null)
 
 let activeAbort: AbortController | null = null
+let defEnrichAbort: AbortController | null = null
+let defEnrichTimer: number | null = null
 let scanGen = 0
 let debounceTimer: number | null = null
 let stopBtnTimer: number | null = null
@@ -163,14 +168,26 @@ const similarAvailable = computed<DomainResult[]>(() => {
     .slice(0, 6)
 })
 
+function matchesDefinitionFilter(item: DomainResult): boolean {
+  const mode = rules.value.definitionFilter
+  if (mode === 'defined') return item.hasDefinition === true
+  if (mode === 'undefined') return item.hasDefinition === false
+  return true
+}
+
 const topPicks = computed<DomainResult[]>(() => {
   const exact = exactResult.value
   const fresh = results.value
-    .filter((r) => r.status === 'available' && (!exact || r.domain !== exact.domain))
+    .filter(
+      (r) =>
+        r.status === 'available' &&
+        (!exact || r.domain !== exact.domain) &&
+        matchesDefinitionFilter(r),
+    )
     .sort((a, b) => b.score - a.score)
   if (fresh.length > 0) return fresh
   // Keep previous top picks smoothly during rapid typing so the page never collapses/jumps
-  return isScanning.value ? lastTopPicks.value : []
+  return isScanning.value || isCheckingDefinitions.value ? lastTopPicks.value : []
 })
 
 watch(topPicks, (val) => {
@@ -182,7 +199,7 @@ watch(topPicks, (val) => {
 })
 
 const filteredResults = computed<DomainResult[]>(() => {
-  let list = results.value.slice()
+  let list = results.value.filter(matchesDefinitionFilter)
   if (availabilityFilter.value === 'available') {
     list = list.filter((r) => r.status === 'available')
   } else if (availabilityFilter.value === 'taken') {
@@ -368,6 +385,23 @@ const activeRuleChips = computed<ActiveChip[]>(() => {
       },
     })
   }
+  if (r.definitionFilter === 'defined') {
+    chips.push({
+      id: 'def-defined',
+      label: t.value.patterns.chipHasDefinition,
+      remove: () => {
+        rules.value.definitionFilter = 'any'
+      },
+    })
+  } else if (r.definitionFilter === 'undefined') {
+    chips.push({
+      id: 'def-undefined',
+      label: t.value.patterns.chipNoDefinition,
+      remove: () => {
+        rules.value.definitionFilter = 'any'
+      },
+    })
+  }
   if (r.dnaMatch) {
     chips.push({
       id: 'dna-match',
@@ -428,6 +462,87 @@ function onSelectWordOrigin(val: string): void {
   rules.value.realWordsOnly = next === 'dictionary'
   void triggerScan(true)
 }
+
+const definitionFilterOptions = computed<DropdownOption[]>(() => [
+  {
+    value: 'any',
+    label: t.value.filters.definitionFilterAny,
+    icon: BookOpen,
+    iconClass: 'text-[var(--ink-muted)]',
+  },
+  {
+    value: 'defined',
+    label: t.value.filters.definitionFilterDefined,
+    icon: BookOpen,
+    iconClass: 'text-[var(--accent-solar)]',
+  },
+  {
+    value: 'undefined',
+    label: t.value.filters.definitionFilterUndefined,
+    icon: Wand2,
+    iconClass: 'text-[var(--accent-solar)]',
+  },
+])
+
+function onSelectDefinitionFilter(val: string): void {
+  const next = (val === 'defined' || val === 'undefined' ? val : 'any') as DefinitionFilter
+  rules.value.definitionFilter = next
+  if (next !== 'any') {
+    if (results.value.length === 0) {
+      void triggerScan(true)
+    } else {
+      scheduleDefinitionEnrich()
+    }
+  }
+}
+
+async function runDefinitionEnrich(): Promise<void> {
+  if (rules.value.definitionFilter === 'any') return
+  const unchecked = results.value.filter((r) => r.hasDefinition === undefined)
+  if (unchecked.length === 0) return
+
+  defEnrichAbort?.abort()
+  const controller = new AbortController()
+  defEnrichAbort = controller
+  isCheckingDefinitions.value = true
+
+  try {
+    const stems = Array.from(new Set(unchecked.map((r) => r.stem)))
+    const found = await batchCheckDefinitions(stems, selectedLanguages.value, controller.signal)
+    if (controller.signal.aborted) return
+    results.value = results.value.map((r) => {
+      if (r.hasDefinition !== undefined) return r
+      const hit = found.get(r.stem.toLowerCase())
+      if (!hit) return r
+      return {
+        ...r,
+        hasDefinition: hit.hasDefinition,
+        definitionSummary: hit.summary,
+      }
+    })
+  } finally {
+    if (defEnrichAbort === controller) {
+      isCheckingDefinitions.value = false
+    }
+  }
+}
+
+function scheduleDefinitionEnrich(): void {
+  if (rules.value.definitionFilter === 'any') return
+  if (defEnrichTimer) window.clearTimeout(defEnrichTimer)
+  defEnrichTimer = window.setTimeout(() => {
+    void runDefinitionEnrich()
+  }, 180)
+}
+
+watch(
+  () => [results.value.length, isScanning.value, rules.value.definitionFilter] as const,
+  ([len, , defMode]) => {
+    if (defMode !== 'any' && len > 0) {
+      scheduleDefinitionEnrich()
+    }
+  },
+)
 
 const sortOptions = computed<DropdownOption[]>(() => [
   { value: 'best', label: t.value.filters.sortBest },
@@ -1118,7 +1233,13 @@ onMounted(async () => {
   savedPresets.value = presets
   if (ws) {
     selectedTlds.value = ws.selectedTlds
-    rules.value = ws.rules
+    rules.value = {
+      ...createEmptyRules(),
+      ...ws.rules,
+      contains: [...(ws.rules.contains ?? [])],
+      excludes: [...(ws.rules.excludes ?? [])],
+      positions: (ws.rules.positions ?? []).map((p) => ({ ...p })),
+    }
     selectedTones.value = ws.selectedTones ?? (ws.vibe !== 'any' ? [ws.vibe] : [])
     selectedLanguages.value = ws.selectedLanguages ?? []
     similarityAxes.value = ws.similarityAxes ?? []
@@ -1161,6 +1282,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKeydown)
   window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt)
   if (debounceTimer) window.clearTimeout(debounceTimer)
+  if (defEnrichTimer) window.clearTimeout(defEnrichTimer)
+  defEnrichAbort?.abort()
   stopScan()
   updateWatcher?.stop()
 })
@@ -1189,7 +1312,9 @@ onBeforeUnmount(() => {
             >
               {{ t.app.name }}
             </span>
-            <span class="hidden md:inline text-sm font-medium text-[var(--ink-muted)]">
+            <span
+              class="hidden lg:inline text-sm font-medium text-[var(--ink-muted)] whitespace-nowrap"
+            >
               {{ t.app.tagline }}
             </span>
           </div>
@@ -1470,6 +1595,32 @@ onBeforeUnmount(() => {
             </template>
           </DropdownMenu>
 
+          <!-- Definition Presence Filter (Any / Has definition / No definition) -->
+          <DropdownMenu
+            :model-value="rules.definitionFilter"
+            :options="definitionFilterOptions"
+            :label="t.filters.definitionFilterLabel"
+            align="left"
+            full-width-mobile
+            @update:model-value="onSelectDefinitionFilter"
+          >
+            <template #icon>
+              <Wand2
+                v-if="rules.definitionFilter === 'undefined'"
+                class="w-4 h-4 text-[var(--accent-solar)] shrink-0"
+              />
+              <BookOpen
+                v-else
+                class="w-4 h-4 shrink-0"
+                :class="
+                  rules.definitionFilter === 'defined'
+                    ? 'text-[var(--accent-solar)]'
+                    : 'text-[var(--ink-muted)]'
+                "
+              />
+            </template>
+          </DropdownMenu>
+
           <!-- Multi-Select Look / Sound / Meaning Similarity Selector -->
           <SimilarityMenu
             :axes="similarityAxes"
@@ -1483,14 +1634,16 @@ onBeforeUnmount(() => {
             @update:sound-feel="onUpdateSoundFeel"
           />
 
-          <!-- Multi-Select Tone & World Languages Selector -->
-          <ToneLanguageMenu
-            :tones="selectedTones"
-            :languages="selectedLanguages"
-            full-width-mobile
-            @update:tones="onUpdateTones"
-            @update:languages="onUpdateLanguages"
-          />
+          <!-- Multi-Select Tone & World Languages Selector (full-width row on mobile for grid symmetry) -->
+          <div class="col-span-2 sm:col-span-1 sm:w-auto">
+            <ToneLanguageMenu
+              :tones="selectedTones"
+              :languages="selectedLanguages"
+              full-width-mobile
+              @update:tones="onUpdateTones"
+              @update:languages="onUpdateLanguages"
+            />
+          </div>
 
           <!-- Availability Physics Segmented Control (full-width row on mobile, inline on sm+) -->
           <div class="col-span-2 sm:col-span-1 sm:w-auto">
@@ -1594,6 +1747,10 @@ onBeforeUnmount(() => {
               <p class="text-xs font-medium text-[var(--ink-secondary)] tabular-nums mt-0.5">
                 <template v-if="isScanning">
                   {{ fmt(t.search.scanningProgress, { done: doneCount, total: results.length }) }}
+                </template>
+                <template v-else-if="isCheckingDefinitions">
+                  {{ t.filters.checkingDefinitions }} ·
+                  {{ fmt(t.results.availableCount, { avail: availableCount, checked: doneCount }) }}
                 </template>
                 <template v-else>
                   {{ fmt(t.results.availableCount, { avail: availableCount, checked: doneCount }) }}

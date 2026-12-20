@@ -113,7 +113,9 @@ const sourceBadge = () => {
           >
             {{ item.language }}
           </span>
-          <span class="truncate">{{ item.reasons.map((r) => t.reasons[r]).join(' · ') }}</span>
+          <span class="truncate">{{
+            item.definitionSummary || item.reasons.map((r) => t.reasons[r]).join(' · ')
+          }}</span>
         </p>
       </button>
 

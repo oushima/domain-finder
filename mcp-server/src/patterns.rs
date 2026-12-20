@@ -28,6 +28,15 @@ pub enum SoundFeel {
     Flowing,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DefinitionFilter {
+    #[default]
+    Any,
+    Defined,
+    Undefined,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PatternRules {
@@ -42,6 +51,7 @@ pub struct PatternRules {
     pub real_words_only: bool,
     pub word_origin: WordOrigin,
     pub sound_feel: SoundFeel,
+    pub definition_filter: DefinitionFilter,
     pub letters_only: bool,
     pub pronounceable_only: bool,
     pub wildcard: String,
