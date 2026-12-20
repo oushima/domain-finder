@@ -660,7 +660,10 @@ function synthesizeBrandables(
   const seen = new Set<string>(excludeStems)
   const prefixCounts = new Map<string, number>()
   // Enforce strong prefix diversity unless the user explicitly locked a prefix rule
-  const maxPerPrefix = prefix.length >= 2 ? 6 : 1
+  const maxPerPrefix =
+    prefix.length >= 2
+      ? Math.max(6, Math.ceil(needed / 6))
+      : Math.max(1, Math.min(2, Math.ceil(needed / 70)))
 
   const tryWord = (raw: string) => {
     if (found.length >= needed) return
@@ -1027,14 +1030,14 @@ export function generateCandidates(
     ? limit
     : rules.singleWordOnly
       ? wave === 0
-        ? Math.floor(limit * 0.78)
+        ? Math.floor(limit * 0.72)
         : Math.floor(limit * 0.45)
       : preferComAvailable
         ? wave === 0
           ? Math.floor(limit * 0.55)
           : Math.floor(limit * 0.3)
         : wave === 0
-          ? Math.floor(limit * 0.7)
+          ? Math.floor(limit * 0.68)
           : Math.floor(limit * 0.4)
 
   // 4a. Selected world languages' authentic real roots FIRST

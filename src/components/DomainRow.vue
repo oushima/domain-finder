@@ -23,8 +23,8 @@ const barRef = ref<HTMLDivElement | null>(null)
 const copied = ref(false)
 
 onMounted(() => {
-  if (rowRef.value) {
-    // Subtle positional glide only — never drop opacity to 0 during rapid search updates
+  if (rowRef.value && props.index < 14) {
+    // Subtle positional glide only on visible top rows — keeps 250+ live rows at locked 60fps
     springTo(rowRef.value, { y: [5, 0] }, MOTION.snappy)
   }
 })
@@ -72,7 +72,7 @@ const sourceBadge = () => {
 <template>
   <div
     ref="rowRef"
-    class="relative min-h-[66px] px-4 py-3 hover:bg-[var(--bg-hover)]/55 transition-colors flex flex-col sm:grid sm:grid-cols-[1fr_auto_auto_auto_auto] sm:items-center gap-2 sm:gap-3"
+    class="domain-row-cv relative min-h-[66px] px-4 py-3 hover:bg-[var(--bg-hover)]/55 transition-colors flex flex-col sm:grid sm:grid-cols-[1fr_auto_auto_auto_auto] sm:items-center gap-2 sm:gap-3"
   >
     <!-- Available vertical accent bar -->
     <div

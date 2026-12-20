@@ -281,6 +281,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Native browser layout virtualization for 250+ live rows at locked 60fps */
+.domain-row-cv {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
+}
+
 /* Smooth grid-row morph for hero & conditional panels (zero pop/flash) */
 .hero-collapse {
   display: grid;

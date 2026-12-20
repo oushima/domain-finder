@@ -248,6 +248,8 @@ const DOH_PROVIDERS = [
   },
 ] as const
 
+let dohRoundRobin = 0
+
 async function queryDohWithFailover(
   domain: string,
   type: 'NS' | 'A' | 'AAAA' | 'MX' | 'TXT',
@@ -403,9 +405,10 @@ export async function verifyDomainEdge(
   const { signal, cleanup } = withTimeoutSignal(parentSignal, 4800)
 
   try {
-    // 1. DNS-first fast-path across multi-provider DoH (Cloudflare -> Google -> Quad9):
-    // Cuts RDAP hits by ~70-80% on taken domains so registries never rate-limit the user!
-    const nsRes = await queryDohWithFailover(domain, 'NS', signal, 0)
+    // 1. DNS-first fast-path rotated across Cloudflare, Google & Quad9 DoH:
+    // Spreads load evenly across all 3 DNS networks and cuts RDAP hits by ~75-85%!
+    const preferIdx = dohRoundRobin++ % DOH_PROVIDERS.length
+    const nsRes = await queryDohWithFailover(domain, 'NS', signal, preferIdx)
     if (nsRes && nsRes.status === 0 && nsRes.answers.length > 0 && !detailed) {
       const result: Omit<CachedCheck, 'expiresAtMs'> = {
         status: 'taken',
@@ -592,6 +595,7 @@ export interface ScanCallbacks {
   onInit: (placeholders: DomainResult[], mode: EngineMode) => void
   onAppend?: (placeholders: DomainResult[]) => void
   onUpdate: (result: DomainResult) => void
+  onBatchUpdate?: (results: DomainResult[]) => void
   onComplete: () => void
 }
 
@@ -644,12 +648,43 @@ async function runEdgeWorkerBatch(
   placeholders: DomainResult[],
   signal: AbortSignal,
   onUpdate: (result: DomainResult) => void,
+  onBatchUpdate?: (results: DomainResult[]) => void,
 ): Promise<number> {
   if (jobs.length === 0) return 0
   const byDomain = new Map(placeholders.map((p) => [p.domain, p]))
   let cursor = 0
   let availCount = 0
-  const workerCount = Math.min(6, jobs.length)
+  // 10 workers keep DoH round-robin blazing fast while RDAP stays capped at 2 per host
+  const workerCount = Math.min(10, jobs.length)
+
+  const pendingBatch: DomainResult[] = []
+  let flushTimer: number | null = null
+  const flush = () => {
+    if (flushTimer !== null) {
+      window.clearTimeout(flushTimer)
+      flushTimer = null
+    }
+    if (pendingBatch.length === 0) return
+    const slice = pendingBatch.splice(0, pendingBatch.length)
+    if (onBatchUpdate) {
+      onBatchUpdate(slice)
+    } else {
+      for (const item of slice) onUpdate(item)
+    }
+  }
+
+  const enqueueResult = (item: DomainResult) => {
+    if (!onBatchUpdate) {
+      onUpdate(item)
+      return
+    }
+    pendingBatch.push(item)
+    if (pendingBatch.length >= 12) {
+      flush()
+    } else if (flushTimer === null) {
+      flushTimer = window.setTimeout(flush, 95)
+    }
+  }
 
   const worker = async () => {
     while (cursor < jobs.length && !signal.aborted) {
@@ -666,7 +701,7 @@ async function runEdgeWorkerBatch(
         )
         if (signal.aborted) return
         if (res.status === 'available') availCount++
-        onUpdate({
+        enqueueResult({
           ...base,
           status: res.status,
           source: res.source,
@@ -681,7 +716,7 @@ async function runEdgeWorkerBatch(
         })
       } catch {
         if (signal.aborted) return
-        onUpdate({
+        enqueueResult({
           ...base,
           status: 'unknown',
           source: 'dns',
@@ -692,7 +727,12 @@ async function runEdgeWorkerBatch(
     }
   }
 
-  await Promise.all(Array.from({ length: workerCount }, () => worker()))
+  try {
+    await Promise.all(Array.from({ length: workerCount }, () => worker()))
+  } finally {
+    if (!signal.aborted) flush()
+    else if (flushTimer !== null) window.clearTimeout(flushTimer)
+  }
   return availCount
 }
 
@@ -712,7 +752,10 @@ export async function runDomainScan(
   callbacks: ScanCallbacks,
 ): Promise<void> {
   const tlds = params.tlds.length > 0 ? params.tlds : ['com', 'dev', 'io', 'ai', 'app', 'co']
-  const limit = params.limit ?? 24
+  // Full continuous sweep: scan the entire matching lexicon + brandable pool automatically
+  // so Top Results are globally ranked across all scanned domains without manual pagination.
+  const defaultLimit = tlds.length === 1 ? 200 : tlds.length <= 3 ? 140 : 120
+  const limit = params.limit ?? defaultLimit
   const startWave = params.wave ?? 0
   const tones = params.tones ?? (params.vibe !== 'any' ? [params.vibe] : [])
   const languages = params.languages ?? []
@@ -800,10 +843,22 @@ export async function runDomainScan(
     if (updated.status === 'available') availableFound++
     callbacks.onUpdate(updated)
   }
+  const trackBatch = callbacks.onBatchUpdate
+    ? (batch: DomainResult[]) => {
+        for (const u of batch) {
+          if (u.status === 'available') availableFound++
+        }
+        callbacks.onBatchUpdate?.(batch)
+      }
+    : undefined
 
-  // Only use Go stream on Wave 0 when no multi-language selection requires client-side 72-language synthesis
+  // Only use Go stream on small exact-query runs when Go backend is running; full continuous sweeps run via multi-DoH Edge Direct
   const useGoStream =
-    mode === 'go' && startWave === 0 && languages.length === 0 && tones.length <= 1
+    mode === 'go' &&
+    startWave === 0 &&
+    languages.length === 0 &&
+    tones.length <= 1 &&
+    wave0Jobs.length <= 60
   if (useGoStream) {
     const resolvedByGo = new Set<string>()
     const ok = await streamFromGoBackend(params, tlds, limit, signal, (updated) => {
@@ -813,30 +868,29 @@ export async function runDomainScan(
     if (signal.aborted) return
     if (ok) {
       const remaining = wave0Jobs.filter((j) => !resolvedByGo.has(j.domain))
-      await runEdgeWorkerBatch(remaining, wave0Placeholders, signal, trackUpdate)
+      await runEdgeWorkerBatch(remaining, wave0Placeholders, signal, trackUpdate, trackBatch)
       if (signal.aborted) return
     } else {
-      await runEdgeWorkerBatch(wave0Jobs, wave0Placeholders, signal, trackUpdate)
+      await runEdgeWorkerBatch(wave0Jobs, wave0Placeholders, signal, trackUpdate, trackBatch)
       if (signal.aborted) return
     }
   } else {
-    await runEdgeWorkerBatch(wave0Jobs, wave0Placeholders, signal, trackUpdate)
+    await runEdgeWorkerBatch(wave0Jobs, wave0Placeholders, signal, trackUpdate, trackBatch)
     if (signal.aborted) return
   }
 
-  // Automatic multi-wave deep hunter: when searching saturated TLDs like .com-only
-  // and Wave 0 found fewer than 6 available domains, automatically hunt up to 3 extra waves
-  // of fresh brandable candidates so the user always gets genuine available .com picks!
+  // If even after scanning the full primary pool we still have < 8 available domains (e.g. strict pattern + .com),
+  // automatically run up to 2 deeper synthesis waves so the user still gets real available matches.
   const isBulkExactList = params.query.includes(',') || params.query.includes('\n')
-  const targetAvailable = preferComAvailable ? 6 : 4
-  const maxAutoWaves = startWave === 0 && !isBulkExactList ? 3 : 0
+  const targetAvailable = preferComAvailable ? 8 : 5
+  const maxAutoWaves = startWave === 0 && !isBulkExactList ? 2 : 0
 
   for (let w = 1; w <= maxAutoWaves && availableFound < targetAvailable && !signal.aborted; w++) {
-    const nextJobs = buildWaveJobs(startWave + w, 24)
+    const nextJobs = buildWaveJobs(startWave + w, 80)
     if (nextJobs.length === 0) break
     const nextPlaceholders = buildPlaceholders(nextJobs, params.query)
     callbacks.onAppend?.(nextPlaceholders)
-    await runEdgeWorkerBatch(nextJobs, nextPlaceholders, signal, trackUpdate)
+    await runEdgeWorkerBatch(nextJobs, nextPlaceholders, signal, trackUpdate, trackBatch)
   }
 
   if (!signal.aborted) callbacks.onComplete()

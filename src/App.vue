@@ -175,9 +175,17 @@ watch(topPicks, (val) => {
 const filteredResults = computed<DomainResult[]>(() => {
   let list = results.value.slice()
   if (availabilityFilter.value === 'available') {
-    list = list.filter((r) => r.status === 'available' || r.status === 'checking')
+    list = list.filter((r) => r.status === 'available')
   } else if (availabilityFilter.value === 'taken') {
     list = list.filter((r) => r.status === 'taken')
+  } else {
+    // Show every verified domain + at most 10 currently checking rows so 200+ unchecked placeholders don't bloat the list
+    let checkingShown = 0
+    list = list.filter((r) => {
+      if (r.status !== 'checking') return true
+      checkingShown++
+      return checkingShown <= 10
+    })
   }
 
   list.sort((a, b) => {
@@ -569,7 +577,6 @@ async function triggerScan(allowEmpty = false): Promise<void> {
         tones: selectedTones.value,
         languages: selectedLanguages.value,
         rules: rules.value,
-        limit: 24,
         wave: 0,
       },
       controller.signal,
@@ -619,6 +626,24 @@ async function triggerScan(allowEmpty = false): Promise<void> {
             inspectedDomain.value = updated
           }
         },
+        onBatchUpdate(batch) {
+          if (myGen !== scanGen || batch.length === 0) return
+          const next = results.value.slice()
+          const idxMap = new Map(next.map((r, i) => [r.domain, i]))
+          for (const updated of batch) {
+            const idx = idxMap.get(updated.domain)
+            if (idx !== undefined) {
+              next[idx] = updated
+            } else {
+              idxMap.set(updated.domain, next.length)
+              next.push(updated)
+            }
+            if (inspectedDomain.value?.domain === updated.domain) {
+              inspectedDomain.value = updated
+            }
+          }
+          results.value = next
+        },
         onComplete() {
           if (myGen !== scanGen) return
           // Safety net: ensure no row is ever left stuck in 'checking' once a scan finishes
@@ -666,7 +691,7 @@ async function scanMoreIdeas(): Promise<void> {
         tones: selectedTones.value,
         languages: selectedLanguages.value,
         rules: rules.value,
-        limit: 24,
+        limit: 100,
         wave: scanWave.value,
         excludeStems: existingStems,
       },
@@ -691,6 +716,21 @@ async function scanMoreIdeas(): Promise<void> {
           } else {
             results.value.push(updated)
           }
+        },
+        onBatchUpdate(batch) {
+          if (myGen !== scanGen || batch.length === 0) return
+          const next = results.value.slice()
+          const idxMap = new Map(next.map((r, i) => [r.domain, i]))
+          for (const updated of batch) {
+            const idx = idxMap.get(updated.domain)
+            if (idx !== undefined) {
+              next[idx] = updated
+            } else {
+              idxMap.set(updated.domain, next.length)
+              next.push(updated)
+            }
+          }
+          results.value = next
         },
         onComplete() {
           if (myGen !== scanGen) return
@@ -1410,7 +1450,7 @@ onBeforeUnmount(() => {
           </div>
 
           <TransitionGroup
-            v-if="filteredResults.length > 0"
+            v-if="filteredResults.length > 0 && filteredResults.length <= 45"
             name="row-morph"
             tag="div"
             class="relative rounded-[20px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] overflow-hidden"
@@ -1425,6 +1465,21 @@ onBeforeUnmount(() => {
               @inspect="(it) => (inspectedDomain = it)"
             />
           </TransitionGroup>
+
+          <div
+            v-else-if="filteredResults.length > 45"
+            class="relative rounded-[20px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] overflow-hidden"
+          >
+            <DomainRow
+              v-for="(item, idx) in filteredResults"
+              :key="item.domain"
+              :item="item"
+              :index="idx"
+              :saved="savedSet.has(item.domain)"
+              @toggle-save="toggleSave"
+              @inspect="(it) => (inspectedDomain = it)"
+            />
+          </div>
 
           <div
             v-else-if="!isScanning"
@@ -1446,8 +1501,8 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <!-- Load More Ideas Wave Trigger -->
-          <div v-if="filteredResults.length > 0" class="pt-1 flex justify-center">
+          <!-- Optional Deeper Wave Trigger (only after full initial sweep completes) -->
+          <div v-if="filteredResults.length > 0 && !isScanning" class="pt-1 flex justify-center">
             <button
               type="button"
               :disabled="isScanning"
