@@ -709,42 +709,51 @@ impl DomainScanner {
             .collect()
     }
 
-    /// High-throughput 2-phase sweep for large full-dictionary scans (`> 120` domains):
-    /// 1. Parallel `DoH` NS pre-filter across Cloudflare, Google, and Quad9 eliminates taken domains fast.
-    /// 2. Paced RDAP/WHOIS confirms only the open/NXDOMAIN survivors so registries never rate-limit.
-    pub async fn check_batch_sweep(&self, pairs: Vec<(String, String)>) -> Vec<CheckOutcome> {
+    /// High-throughput 3-stage sweep for large full-dictionary scans (`> 120` domains):
+    /// 1. Parallel `DoH` NS pre-filter across Cloudflare, Google, and Quad9 knocks out taken domains fast.
+    /// 2. Dual-`DoH` independent cross-verification confirms open NXDOMAIN survivors with zero RDAP throttling.
+    /// 3. Paced authoritative RDAP confirms the top `rdap_confirm_cap` survivors so returned winners are registry-verified without ever stalling or tripping Verisign rate limits.
+    pub async fn check_batch_sweep(
+        &self,
+        pairs: Vec<(String, String)>,
+        rdap_confirm_cap: usize,
+    ) -> Vec<CheckOutcome> {
         if pairs.len() <= 120 {
             return self.check_batch(pairs, 12).await;
         }
 
         let total = pairs.len();
         let mut results: Vec<Option<CheckOutcome>> = vec![None; total];
-        let mut survivors: Vec<(usize, String, String)> = Vec::new();
+        let mut nx_survivors: Vec<(usize, String, String, usize)> = Vec::new();
 
-        // Phase 1: Fast parallel DoH pre-filter (28 workers spread across 3 DoH networks)
-        let phase1: Vec<(usize, String, String, Option<CheckOutcome>)> =
-            stream::iter(pairs.into_iter().enumerate())
-                .map(|(idx, (stem, tld))| {
-                    let scanner = self.clone();
-                    async move {
-                        let clean_stem = stem.trim().to_ascii_lowercase();
-                        let clean_tld = tld
-                            .trim()
-                            .to_ascii_lowercase()
-                            .trim_start_matches('.')
-                            .to_string();
-                        let domain = format!("{clean_stem}.{clean_tld}");
-                        if let Some(cached) = scanner.get_cached(&domain) {
-                            return (idx, clean_stem, clean_tld, Some(cached));
-                        }
-                        let started = Instant::now();
-                        let prefer =
-                            scanner.doh_rr.fetch_add(1, Ordering::Relaxed) % DOH_PROVIDERS.len();
-                        if let Some((0, answers, _)) =
-                            scanner.query_doh(&domain, "NS", prefer).await
-                            && !answers.is_empty()
-                        {
-                            let info = get_tld_info(&clean_tld);
+        // Stage 1: Fast parallel DoH pre-filter (60 workers spread across Cloudflare, Google & Quad9)
+        let stage1: Vec<SweepStage1Item> = stream::iter(pairs.into_iter().enumerate())
+            .map(|(idx, (stem, tld))| {
+                let scanner = self.clone();
+                async move {
+                    let clean_stem = stem.trim().to_ascii_lowercase();
+                    let clean_tld = tld
+                        .trim()
+                        .to_ascii_lowercase()
+                        .trim_start_matches('.')
+                        .to_string();
+                    let domain = format!("{clean_stem}.{clean_tld}");
+                    if let Some(cached) = scanner.get_cached(&domain) {
+                        return SweepStage1Item {
+                            idx,
+                            stem: clean_stem,
+                            tld: clean_tld,
+                            resolved: Some(cached),
+                            first_provider: None,
+                        };
+                    }
+                    let started = Instant::now();
+                    let prefer =
+                        scanner.doh_rr.fetch_add(1, Ordering::Relaxed) % DOH_PROVIDERS.len();
+                    let ns_res = scanner.query_doh(&domain, "NS", prefer).await;
+                    let info = get_tld_info(&clean_tld);
+                    match ns_res {
+                        Some((0, answers, _)) if !answers.is_empty() => {
                             let outcome = CheckOutcome {
                                 domain,
                                 stem: clean_stem.clone(),
@@ -765,30 +774,185 @@ impl DomainScanner {
                                 renewal_usd: info.renewal_usd,
                             };
                             scanner.put_cache(&outcome);
-                            return (idx, clean_stem, clean_tld, Some(outcome));
+                            SweepStage1Item {
+                                idx,
+                                stem: clean_stem,
+                                tld: clean_tld,
+                                resolved: Some(outcome),
+                                first_provider: None,
+                            }
                         }
-                        (idx, clean_stem, clean_tld, None)
+                        Some((3, _, first_idx)) => SweepStage1Item {
+                            idx,
+                            stem: clean_stem,
+                            tld: clean_tld,
+                            resolved: None,
+                            first_provider: Some(first_idx),
+                        },
+                        _ => SweepStage1Item {
+                            idx,
+                            stem: clean_stem,
+                            tld: clean_tld,
+                            resolved: None,
+                            first_provider: Some(prefer),
+                        },
                     }
-                })
-                .buffer_unordered(28)
-                .collect()
-                .await;
+                }
+            })
+            .buffer_unordered(60)
+            .collect()
+            .await;
 
-        for (idx, stem, tld, maybe) in phase1 {
-            if let Some(outcome) = maybe {
-                results[idx] = Some(outcome);
+        for item in stage1 {
+            if let Some(outcome) = item.resolved {
+                results[item.idx] = Some(outcome);
             } else {
-                survivors.push((idx, stem, tld));
+                nx_survivors.push((
+                    item.idx,
+                    item.stem,
+                    item.tld,
+                    item.first_provider.unwrap_or(0),
+                ));
             }
         }
 
-        // Phase 2: Authoritative paced RDAP / WHOIS confirmation on NXDOMAIN survivors only
-        let confirmed: Vec<(usize, CheckOutcome)> = stream::iter(survivors)
+        // Stage 2: Independent second DoH provider cross-check on all NXDOMAIN survivors
+        let mut open_survivors: Vec<(usize, String, String)> = Vec::new();
+        let stage2: Vec<(usize, String, String, Option<CheckOutcome>)> = stream::iter(nx_survivors)
+            .map(|(idx, stem, tld, first_idx)| {
+                let scanner = self.clone();
+                async move {
+                    let domain = format!("{stem}.{tld}");
+                    let started = Instant::now();
+                    let second = scanner
+                        .query_doh(&domain, "NS", (first_idx + 1) % DOH_PROVIDERS.len())
+                        .await;
+                    let info = get_tld_info(&tld);
+                    if let Some((0, answers, _)) = second
+                        && !answers.is_empty()
+                    {
+                        let outcome = CheckOutcome {
+                            domain,
+                            stem: stem.clone(),
+                            tld: tld.clone(),
+                            status: AvailabilityStatus::Taken,
+                            source: "dns".to_string(),
+                            confidence: Confidence::Dns,
+                            registrar: None,
+                            created_at: None,
+                            expires_at: None,
+                            nameservers: answers,
+                            a_records: Vec::new(),
+                            aaaa_records: Vec::new(),
+                            mx_records: Vec::new(),
+                            txt_records: Vec::new(),
+                            latency_ms: started.elapsed().as_millis() as u64,
+                            wholesale_usd: info.wholesale_usd,
+                            renewal_usd: info.renewal_usd,
+                        };
+                        scanner.put_cache(&outcome);
+                        return (idx, stem, tld, Some(outcome));
+                    }
+                    (idx, stem, tld, None)
+                }
+            })
+            .buffer_unordered(40)
+            .collect()
+            .await;
+
+        for (idx, stem, tld, maybe) in stage2 {
+            if let Some(outcome) = maybe {
+                results[idx] = Some(outcome);
+            } else {
+                open_survivors.push((idx, stem, tld));
+            }
+        }
+
+        // Keep original order so top-scored/curated candidates are RDAP-confirmed first
+        open_survivors.sort_by_key(|(idx, _, _)| *idx);
+        let confirm_n = rdap_confirm_cap.clamp(20, 140).min(open_survivors.len());
+        let to_rdap: Vec<(usize, String, String)> = open_survivors.drain(..confirm_n).collect();
+
+        // Remaining dual-DoH-verified open survivors marked available (dns) without hammering RDAP
+        for (idx, stem, tld) in open_survivors {
+            let info = get_tld_info(&tld);
+            let outcome = CheckOutcome {
+                domain: format!("{stem}.{tld}"),
+                stem,
+                tld,
+                status: AvailabilityStatus::Available,
+                source: "dns".to_string(),
+                confidence: Confidence::Dns,
+                registrar: None,
+                created_at: None,
+                expires_at: None,
+                nameservers: Vec::new(),
+                a_records: Vec::new(),
+                aaaa_records: Vec::new(),
+                mx_records: Vec::new(),
+                txt_records: Vec::new(),
+                latency_ms: 0,
+                wholesale_usd: info.wholesale_usd,
+                renewal_usd: info.renewal_usd,
+            };
+            results[idx] = Some(outcome);
+        }
+
+        // Stage 3: Authoritative paced RDAP confirmation on top open candidates only
+        let confirmed: Vec<(usize, CheckOutcome)> = stream::iter(to_rdap)
             .map(|(idx, stem, tld)| {
                 let scanner = self.clone();
-                async move { (idx, scanner.check_domain(&stem, &tld, false, false).await) }
+                async move {
+                    let domain = format!("{stem}.{tld}");
+                    let started = Instant::now();
+                    let info = get_tld_info(&tld);
+                    if let Some(rdap) = scanner.query_rdap(&domain, &tld).await {
+                        let outcome = CheckOutcome {
+                            domain,
+                            stem,
+                            tld,
+                            status: rdap.status,
+                            source: "rdap".to_string(),
+                            confidence: Confidence::Registry,
+                            registrar: rdap.registrar,
+                            created_at: rdap.created_at,
+                            expires_at: rdap.expires_at,
+                            nameservers: rdap.nameservers,
+                            a_records: Vec::new(),
+                            aaaa_records: Vec::new(),
+                            mx_records: Vec::new(),
+                            txt_records: Vec::new(),
+                            latency_ms: started.elapsed().as_millis() as u64,
+                            wholesale_usd: info.wholesale_usd,
+                            renewal_usd: info.renewal_usd,
+                        };
+                        scanner.put_cache(&outcome);
+                        (idx, outcome)
+                    } else {
+                        let outcome = CheckOutcome {
+                            domain,
+                            stem,
+                            tld,
+                            status: AvailabilityStatus::Available,
+                            source: "dns".to_string(),
+                            confidence: Confidence::Dns,
+                            registrar: None,
+                            created_at: None,
+                            expires_at: None,
+                            nameservers: Vec::new(),
+                            a_records: Vec::new(),
+                            aaaa_records: Vec::new(),
+                            mx_records: Vec::new(),
+                            txt_records: Vec::new(),
+                            latency_ms: started.elapsed().as_millis() as u64,
+                            wholesale_usd: info.wholesale_usd,
+                            renewal_usd: info.renewal_usd,
+                        };
+                        (idx, outcome)
+                    }
+                }
             })
-            .buffer_unordered(10)
+            .buffer_unordered(8)
             .collect()
             .await;
 
@@ -798,6 +962,14 @@ impl DomainScanner {
 
         results.into_iter().flatten().collect()
     }
+}
+
+struct SweepStage1Item {
+    idx: usize,
+    stem: String,
+    tld: String,
+    resolved: Option<CheckOutcome>,
+    first_provider: Option<usize>,
 }
 
 trait TapSort<T> {

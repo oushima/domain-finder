@@ -568,7 +568,9 @@ impl SolarisServer {
             .map(|j| (j.stem.clone(), j.tld.clone()))
             .collect();
         let outcomes = if input.sweep_all || pairs.len() > 120 {
-            self.scanner.check_batch_sweep(pairs).await
+            self.scanner
+                .check_batch_sweep(pairs, (max_results * 2).max(40))
+                .await
         } else {
             self.scanner.check_batch(pairs, 10).await
         };

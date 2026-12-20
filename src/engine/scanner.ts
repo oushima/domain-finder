@@ -694,17 +694,18 @@ async function runEdgeWorkerBatch(
     }
   }
 
-  // 2-phase high-throughput sweep for large batches (> 100 or sweepAll):
-  // Phase 1: 20 concurrent DoH workers across Cloudflare + Google + Quad9 eliminate taken domains fast.
-  // Phase 2: Paced RDAP confirms only the NXDOMAIN / open survivors so registries never rate-limit.
+  // 3-stage high-throughput sweep for large batches (> 100 or sweepAll):
+  // Stage 1: 24 concurrent DoH workers across Cloudflare + Google + Quad9 eliminate taken domains fast.
+  // Stage 2: Second independent DoH provider cross-checks NXDOMAIN survivors.
+  // Stage 3: Paced RDAP confirms top open survivors so registries never rate-limit or stall.
   const useTwoPhase = fastSweep || jobs.length > 100
   let rdapQueue: ScanJob[] = jobs
 
   try {
     if (useTwoPhase) {
-      const survivors: ScanJob[] = []
+      const survivors: Array<{ job: ScanJob; firstProvider: number }> = []
       let p1Cursor = 0
-      const dohWorkers = Math.min(20, jobs.length)
+      const dohWorkers = Math.min(24, jobs.length)
       const dohWorker = async () => {
         while (p1Cursor < jobs.length && !signal.aborted) {
           const idx = p1Cursor++
@@ -731,10 +732,13 @@ async function runEdgeWorkerBatch(
           }
           const started = performance.now()
           const { signal: reqSig, cleanup } = withTimeoutSignal(signal, 3200)
+          let firstProvider = 0
           try {
             const preferIdx = dohRoundRobin++ % DOH_PROVIDERS.length
+            firstProvider = preferIdx
             const nsRes = await queryDohWithFailover(job.domain, 'NS', reqSig, preferIdx)
             if (signal.aborted) return
+            if (nsRes) firstProvider = nsRes.providerIndex
             if (
               nsRes &&
               nsRes.status === 0 &&
@@ -758,15 +762,70 @@ async function runEdgeWorkerBatch(
               continue
             }
           } catch {
-            /* Fall through to Phase 2 confirmation. */
+            /* Fall through to Stage 2 verification. */
           } finally {
             cleanup()
           }
-          survivors.push(job)
+          survivors.push({ job, firstProvider })
         }
       }
       await Promise.all(Array.from({ length: dohWorkers }, () => dohWorker()))
-      rdapQueue = survivors
+
+      // Stage 2: Cross-verify survivors with an independent second DoH provider; cap RDAP per wave when fastSweep
+      const rdapCandidates: ScanJob[] = []
+      const rdapCap = fastSweep ? 32 : survivors.length
+      let p2Cursor = 0
+      const p2Workers = Math.min(16, survivors.length)
+      const p2Worker = async () => {
+        while (p2Cursor < survivors.length && !signal.aborted) {
+          const item = survivors[p2Cursor++]
+          const base = byDomain.get(item.job.domain)
+          if (!base) continue
+          const { signal: reqSig, cleanup } = withTimeoutSignal(signal, 3000)
+          try {
+            const second = await queryDohWithFailover(
+              item.job.domain,
+              'NS',
+              reqSig,
+              item.firstProvider + 1,
+            )
+            if (signal.aborted) return
+            if (second && second.status === 0 && second.answers.length > 0) {
+              const result: Omit<CachedCheck, 'expiresAtMs'> = {
+                status: 'taken',
+                source: 'dns',
+                confidence: 'dns',
+                nameservers: second.answers,
+                latencyMs: 0,
+              }
+              putCache(item.job.domain, result)
+              enqueueResult({ ...base, ...result, checkedAtMs: Date.now() })
+              continue
+            }
+          } catch {
+            /* Fall through cleanly. */
+          } finally {
+            cleanup()
+          }
+          if (rdapCandidates.length < rdapCap) {
+            rdapCandidates.push(item.job)
+          } else {
+            availCount++
+            const result: Omit<CachedCheck, 'expiresAtMs'> = {
+              status: 'available',
+              source: 'dns',
+              confidence: 'dns',
+              latencyMs: 0,
+            }
+            putCache(item.job.domain, result)
+            enqueueResult({ ...base, ...result, checkedAtMs: Date.now() })
+          }
+        }
+      }
+      if (p2Workers > 0 && !signal.aborted) {
+        await Promise.all(Array.from({ length: p2Workers }, () => p2Worker()))
+      }
+      rdapQueue = rdapCandidates
     }
 
     let cursor = 0
