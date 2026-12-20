@@ -188,6 +188,8 @@ export const ja: Messages = {
     scoreLabel: 'スコア',
     scanMore: 'さらに候補を探す',
     scanningMore: '追加で探索中',
+    sweepAll: '辞書をすべてスキャン',
+    sweepingAll: '全件スキャン中',
   },
   reasons: {
     ultra_short: '短い',

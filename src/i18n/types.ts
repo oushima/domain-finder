@@ -187,6 +187,8 @@ export interface Messages {
     scoreLabel: string
     scanMore: string
     scanningMore: string
+    sweepAll: string
+    sweepingAll: string
   }
   reasons: {
     ultra_short: string

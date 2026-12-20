@@ -389,8 +389,12 @@ impl SolarisServer {
             include_taken: bool,
             include_definitions: bool,
             sort_by: Option<String>,
-            /// Internal scan pool depth (5-300). Higher scans deeper into dictionaries for rare .com wins without bloating output tokens.
+            /// Internal scan pool depth (5-300, or up to 10,000 with `sweep_all: true`).
             limit: Option<usize>,
+            /// Sweep 100% of matching dictionary candidates (up to 10,000) via 2-phase `DoH` + RDAP.
+            sweep_all: bool,
+            /// Optional candidate cursor offset for paging past 10,000 candidates.
+            offset: usize,
             /// Max result rows returned in the MCP response (1-50, default 20) to guarantee tight token usage.
             max_results: Option<usize>,
             currency: Option<String>,
@@ -418,12 +422,15 @@ impl SolarisServer {
         let prefer_com = tlds
             .iter()
             .any(|t| matches!(t.as_str(), "com" | "net" | "org" | "co"));
-        let default_scan = if tlds.len() == 1 && prefer_com {
+        let default_scan = if input.sweep_all {
+            10_000
+        } else if tlds.len() == 1 && prefer_com {
             160
         } else {
             100
         };
-        let scan_limit = input.limit.unwrap_or(default_scan).clamp(5, 300);
+        let max_scan_cap = if input.sweep_all { 10_000 } else { 300 };
+        let scan_limit = input.limit.unwrap_or(default_scan).clamp(5, max_scan_cap);
         let max_results = input
             .max_results
             .unwrap_or(DEFAULT_MAX_RESULTS)
@@ -495,17 +502,24 @@ impl SolarisServer {
             Vec::new()
         };
 
-        let candidates = generate_candidates(&GenerateParams {
+        let all_candidates = generate_candidates(&GenerateParams {
             query: &input.query,
             tones: &input.tones,
             languages: &input.languages,
             rules: &input.rules,
-            limit: scan_limit,
+            limit: scan_limit.saturating_add(input.offset),
             prefer_com_available: prefer_com,
             dictionaries: &dicts_for_scan,
             dict_store: &self.dicts,
             similar_matches: &similar_matches,
         });
+        let total_pool = all_candidates.len();
+        let candidates: Vec<_> = all_candidates
+            .into_iter()
+            .skip(input.offset)
+            .take(scan_limit)
+            .collect();
+        let exhausted = input.offset + candidates.len() >= total_pool;
 
         let mut jobs: Vec<SearchJobMeta> = Vec::new();
         let mut job_seen = HashSet::new();
@@ -553,7 +567,11 @@ impl SolarisServer {
             .iter()
             .map(|j| (j.stem.clone(), j.tld.clone()))
             .collect();
-        let outcomes = self.scanner.check_batch(pairs, 10).await;
+        let outcomes = if input.sweep_all || pairs.len() > 120 {
+            self.scanner.check_batch_sweep(pairs).await
+        } else {
+            self.scanner.check_batch(pairs, 10).await
+        };
         let currency = input.currency.as_deref().unwrap_or("USD");
 
         let mut combined: Vec<RankedRowInternal> = Vec::with_capacity(outcomes.len());
@@ -680,6 +698,7 @@ impl SolarisServer {
             "available": total_available,
             "taken": total_taken,
             "returned": results.len(),
+            "exhausted": exhausted,
             "results": results
         }))
     }
@@ -1332,7 +1351,9 @@ pub fn tool_definitions() -> Vec<Value> {
                     "include_taken": { "type": "boolean" },
                     "include_definitions": { "type": "boolean" },
                     "sort_by": { "type": "string", "enum": ["best", "shortest", "price"] },
-                    "limit": { "type": "integer", "description": "Internal scan depth (5-300)." },
+                    "limit": { "type": "integer", "description": "Internal scan depth (5-300, or up to 10000 with sweep_all)." },
+                    "sweep_all": { "type": "boolean", "description": "Sweep 100% of matching dictionary candidates via 2-phase DoH + RDAP." },
+                    "offset": { "type": "integer", "description": "Optional cursor offset into candidate pool." },
                     "max_results": { "type": "integer", "description": "Max returned rows (1-50, default 20)." },
                     "currency": { "type": "string" }
                 }

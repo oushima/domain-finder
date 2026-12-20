@@ -194,6 +194,8 @@ export const enUS: Messages = {
     scoreLabel: 'Score',
     scanMore: 'Scan more ideas',
     scanningMore: 'Scanning more',
+    sweepAll: 'Sweep full dictionary',
+    sweepingAll: 'Sweeping all',
   },
   reasons: {
     ultra_short: 'Short',

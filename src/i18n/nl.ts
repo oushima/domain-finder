@@ -195,6 +195,8 @@ export const nl: Messages = {
     scoreLabel: 'Score',
     scanMore: 'Meer ideeën checken',
     scanningMore: 'Zoekt verder',
+    sweepAll: 'Volledig woordenboek scannen',
+    sweepingAll: 'Alles scannen',
   },
   reasons: {
     ultra_short: 'Kort',

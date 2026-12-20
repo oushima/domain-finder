@@ -659,13 +659,11 @@ async function runEdgeWorkerBatch(
   signal: AbortSignal,
   onUpdate: (result: DomainResult) => void,
   onBatchUpdate?: (results: DomainResult[]) => void,
+  fastSweep = false,
 ): Promise<number> {
   if (jobs.length === 0) return 0
   const byDomain = new Map(placeholders.map((p) => [p.domain, p]))
-  let cursor = 0
   let availCount = 0
-  // 10 workers keep DoH round-robin blazing fast while RDAP stays capped at 2 per host
-  const workerCount = Math.min(10, jobs.length)
 
   const pendingBatch: DomainResult[] = []
   let flushTimer: number | null = null
@@ -689,56 +687,133 @@ async function runEdgeWorkerBatch(
       return
     }
     pendingBatch.push(item)
-    if (pendingBatch.length >= 12) {
+    if (pendingBatch.length >= 16) {
       flush()
     } else if (flushTimer === null) {
       flushTimer = window.setTimeout(flush, 95)
     }
   }
 
-  const worker = async () => {
-    while (cursor < jobs.length && !signal.aborted) {
-      const idx = cursor++
-      const job = jobs[idx]
-      const base = byDomain.get(job.domain)
-      if (!base) continue
-      try {
-        const res = await verifyDomainEdge(
-          job.domain,
-          job.tld,
-          signal,
-          idx === 0 && job.cand.isExact,
-        )
-        if (signal.aborted) return
-        if (res.status === 'available') availCount++
-        enqueueResult({
-          ...base,
-          status: res.status,
-          source: res.source,
-          confidence: res.confidence,
-          registrar: res.registrar,
-          createdAt: res.createdAt,
-          expiresAt: res.expiresAt,
-          nameservers: res.nameservers,
-          dnsRecords: res.dnsRecords,
-          latencyMs: res.latencyMs,
-          checkedAtMs: Date.now(),
-        })
-      } catch {
-        if (signal.aborted) return
-        enqueueResult({
-          ...base,
-          status: 'unknown',
-          source: 'dns',
-          confidence: 'dns',
-          checkedAtMs: Date.now(),
-        })
-      }
-    }
-  }
+  // 2-phase high-throughput sweep for large batches (> 100 or sweepAll):
+  // Phase 1: 20 concurrent DoH workers across Cloudflare + Google + Quad9 eliminate taken domains fast.
+  // Phase 2: Paced RDAP confirms only the NXDOMAIN / open survivors so registries never rate-limit.
+  const useTwoPhase = fastSweep || jobs.length > 100
+  let rdapQueue: ScanJob[] = jobs
 
   try {
-    await Promise.all(Array.from({ length: workerCount }, () => worker()))
+    if (useTwoPhase) {
+      const survivors: ScanJob[] = []
+      let p1Cursor = 0
+      const dohWorkers = Math.min(20, jobs.length)
+      const dohWorker = async () => {
+        while (p1Cursor < jobs.length && !signal.aborted) {
+          const idx = p1Cursor++
+          const job = jobs[idx]
+          const base = byDomain.get(job.domain)
+          if (!base) continue
+          const cached = checkCache.get(job.domain)
+          if (cached && Date.now() < cached.expiresAtMs) {
+            if (cached.status === 'available') availCount++
+            enqueueResult({
+              ...base,
+              status: cached.status,
+              source: cached.source,
+              confidence: cached.confidence,
+              registrar: cached.registrar,
+              createdAt: cached.createdAt,
+              expiresAt: cached.expiresAt,
+              nameservers: cached.nameservers,
+              dnsRecords: cached.dnsRecords,
+              latencyMs: cached.latencyMs,
+              checkedAtMs: Date.now(),
+            })
+            continue
+          }
+          const started = performance.now()
+          const { signal: reqSig, cleanup } = withTimeoutSignal(signal, 3200)
+          try {
+            const preferIdx = dohRoundRobin++ % DOH_PROVIDERS.length
+            const nsRes = await queryDohWithFailover(job.domain, 'NS', reqSig, preferIdx)
+            if (signal.aborted) return
+            if (
+              nsRes &&
+              nsRes.status === 0 &&
+              nsRes.answers.length > 0 &&
+              !(idx === 0 && job.cand.isExact)
+            ) {
+              const latencyMs = Math.round(performance.now() - started)
+              const result: Omit<CachedCheck, 'expiresAtMs'> = {
+                status: 'taken',
+                source: 'dns',
+                confidence: 'dns',
+                nameservers: nsRes.answers,
+                latencyMs,
+              }
+              putCache(job.domain, result)
+              enqueueResult({
+                ...base,
+                ...result,
+                checkedAtMs: Date.now(),
+              })
+              continue
+            }
+          } catch {
+            /* Fall through to Phase 2 confirmation. */
+          } finally {
+            cleanup()
+          }
+          survivors.push(job)
+        }
+      }
+      await Promise.all(Array.from({ length: dohWorkers }, () => dohWorker()))
+      rdapQueue = survivors
+    }
+
+    let cursor = 0
+    const workerCount = Math.min(10, rdapQueue.length)
+    const worker = async () => {
+      while (cursor < rdapQueue.length && !signal.aborted) {
+        const idx = cursor++
+        const job = rdapQueue[idx]
+        const base = byDomain.get(job.domain)
+        if (!base) continue
+        try {
+          const res = await verifyDomainEdge(
+            job.domain,
+            job.tld,
+            signal,
+            idx === 0 && job.cand.isExact,
+          )
+          if (signal.aborted) return
+          if (res.status === 'available') availCount++
+          enqueueResult({
+            ...base,
+            status: res.status,
+            source: res.source,
+            confidence: res.confidence,
+            registrar: res.registrar,
+            createdAt: res.createdAt,
+            expiresAt: res.expiresAt,
+            nameservers: res.nameservers,
+            dnsRecords: res.dnsRecords,
+            latencyMs: res.latencyMs,
+            checkedAtMs: Date.now(),
+          })
+        } catch {
+          if (signal.aborted) return
+          enqueueResult({
+            ...base,
+            status: 'unknown',
+            source: 'dns',
+            confidence: 'dns',
+            checkedAtMs: Date.now(),
+          })
+        }
+      }
+    }
+    if (workerCount > 0 && !signal.aborted) {
+      await Promise.all(Array.from({ length: workerCount }, () => worker()))
+    }
   } finally {
     if (!signal.aborted) flush()
     else if (flushTimer !== null) window.clearTimeout(flushTimer)
@@ -757,6 +832,7 @@ export async function runDomainScan(
     similarityScope?: SimilarityLangScope
     rules: PatternRules
     limit?: number
+    sweepAll?: boolean
     wave?: number
     excludeStems?: Set<string>
   },
@@ -940,18 +1016,31 @@ export async function runDomainScan(
     if (signal.aborted) return
   }
 
-  // If even after scanning the full primary pool we still have < 8 available domains (e.g. strict pattern + .com),
-  // automatically run up to 2 deeper synthesis waves so the user still gets real available matches.
+  // Full continuous sweep: when sweepAll is enabled, exhaust 100% of matching dictionary candidates
+  // in fast 2-phase DoH + paced RDAP chunks (up to 10,000 stems) until exhausted or aborted.
+  const isSweepAll = Boolean(params.sweepAll)
   const isBulkExactList = params.query.includes(',') || params.query.includes('\n')
   const targetAvailable = preferComAvailable ? 8 : 5
-  const maxAutoWaves = startWave === 0 && !isBulkExactList ? 2 : 0
 
-  for (let w = 1; w <= maxAutoWaves && availableFound < targetAvailable && !signal.aborted; w++) {
-    const nextJobs = buildWaveJobs(startWave + w, 80)
-    if (nextJobs.length === 0) break
-    const nextPlaceholders = buildPlaceholders(nextJobs, params.query)
-    callbacks.onAppend?.(nextPlaceholders)
-    await runEdgeWorkerBatch(nextJobs, nextPlaceholders, signal, trackUpdate, trackBatch)
+  if (isSweepAll) {
+    let totalSwept = wave0Jobs.length
+    for (let w = 1; totalSwept < 10_000 && !signal.aborted; w++) {
+      const nextJobs = buildWaveJobs(startWave + w, 240)
+      if (nextJobs.length === 0) break
+      totalSwept += nextJobs.length
+      const nextPlaceholders = buildPlaceholders(nextJobs, params.query)
+      callbacks.onAppend?.(nextPlaceholders)
+      await runEdgeWorkerBatch(nextJobs, nextPlaceholders, signal, trackUpdate, trackBatch, true)
+    }
+  } else {
+    const maxAutoWaves = startWave === 0 && !isBulkExactList ? 2 : 0
+    for (let w = 1; w <= maxAutoWaves && availableFound < targetAvailable && !signal.aborted; w++) {
+      const nextJobs = buildWaveJobs(startWave + w, 80)
+      if (nextJobs.length === 0) break
+      const nextPlaceholders = buildPlaceholders(nextJobs, params.query)
+      callbacks.onAppend?.(nextPlaceholders)
+      await runEdgeWorkerBatch(nextJobs, nextPlaceholders, signal, trackUpdate, trackBatch)
+    }
   }
 
   if (!signal.aborted) callbacks.onComplete()

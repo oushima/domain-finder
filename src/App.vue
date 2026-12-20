@@ -746,7 +746,7 @@ async function triggerScan(allowEmpty = false): Promise<void> {
   }
 }
 
-async function scanMoreIdeas(): Promise<void> {
+async function scanMoreIdeas(sweepAll = false): Promise<void> {
   if (isScanning.value) return
   activeAbort?.abort()
   const controller = new AbortController()
@@ -756,6 +756,10 @@ async function scanMoreIdeas(): Promise<void> {
   scanWave.value += 1
   isScanning.value = true
   isScanningMore.value = true
+  if (stopBtnTimer) window.clearTimeout(stopBtnTimer)
+  stopBtnTimer = window.setTimeout(() => {
+    if (isScanning.value && myGen === scanGen) showStopButton.value = true
+  }, 400)
   const existingStems = new Set(results.value.map((r) => r.stem))
 
   try {
@@ -769,7 +773,8 @@ async function scanMoreIdeas(): Promise<void> {
         similarityAxes: similarityAxes.value,
         similarityScope: similarityScope.value,
         rules: rules.value,
-        limit: 100,
+        limit: sweepAll ? 240 : 100,
+        sweepAll,
         wave: scanWave.value,
         excludeStems: existingStems,
       },
@@ -1642,23 +1647,36 @@ onBeforeUnmount(() => {
             <p class="text-sm text-[var(--ink-secondary)] max-w-md mx-auto">
               {{ t.results.noMatchSubtitle }}
             </p>
-            <button
-              type="button"
-              class="mt-1 h-10 px-4 rounded-full bg-[var(--accent-solar)] hover:bg-[var(--accent-ember)] text-[var(--ink-on-accent)] text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
-              @click="scanMoreIdeas"
-            >
-              <Sparkles class="w-4 h-4" />
-              <span>{{ t.results.scanMore }}</span>
-            </button>
+            <div class="mt-1 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                class="h-10 px-4 rounded-full bg-[var(--accent-solar)] hover:bg-[var(--accent-ember)] text-[var(--ink-on-accent)] text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
+                @click="scanMoreIdeas(false)"
+              >
+                <Sparkles class="w-4 h-4" />
+                <span>{{ t.results.scanMore }}</span>
+              </button>
+              <button
+                type="button"
+                class="h-10 px-4 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent-solar)]/55 hover:bg-[var(--bg-hover)] text-sm font-semibold text-[var(--ink-primary)] inline-flex items-center gap-2 transition-colors cursor-pointer"
+                @click="scanMoreIdeas(true)"
+              >
+                <Globe class="w-4 h-4 text-[var(--accent-solar)]" />
+                <span>{{ t.results.sweepAll }}</span>
+              </button>
+            </div>
           </div>
 
-          <!-- Optional Deeper Wave Trigger (only after full initial sweep completes) -->
-          <div v-if="filteredResults.length > 0 && !isScanning" class="pt-1 flex justify-center">
+          <!-- Optional Deeper Wave / Full Dictionary Sweep Trigger -->
+          <div
+            v-if="filteredResults.length > 0 && !isScanning"
+            class="pt-1 flex flex-wrap items-center justify-center gap-2"
+          >
             <button
               type="button"
               :disabled="isScanning"
               class="h-10.5 px-5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent-solar)]/55 hover:bg-[var(--bg-hover)] disabled:opacity-60 text-sm font-semibold text-[var(--ink-primary)] inline-flex items-center gap-2 transition-colors cursor-pointer"
-              @click="scanMoreIdeas"
+              @click="scanMoreIdeas(false)"
             >
               <RefreshCw
                 v-if="isScanningMore"
@@ -1666,6 +1684,15 @@ onBeforeUnmount(() => {
               />
               <Sparkles v-else class="w-3.5 h-3.5 text-[var(--accent-solar)]" />
               <span>{{ isScanningMore ? t.results.scanningMore : t.results.scanMore }}</span>
+            </button>
+            <button
+              type="button"
+              :disabled="isScanning"
+              class="h-10.5 px-5 rounded-full border border-[var(--accent-solar)]/45 bg-[var(--accent-solar)]/10 hover:bg-[var(--accent-solar)]/16 disabled:opacity-60 text-sm font-semibold text-[var(--ink-primary)] inline-flex items-center gap-2 transition-colors cursor-pointer"
+              @click="scanMoreIdeas(true)"
+            >
+              <Globe class="w-3.5 h-3.5 text-[var(--accent-solar)]" />
+              <span>{{ t.results.sweepAll }}</span>
             </button>
           </div>
         </section>

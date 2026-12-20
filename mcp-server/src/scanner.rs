@@ -683,13 +683,13 @@ impl DomainScanner {
         base
     }
 
-    /// Checks a batch of `(stem, tld)` pairs concurrently with bounded parallelism (10 workers).
+    /// Checks a batch of `(stem, tld)` pairs concurrently with bounded parallelism.
     pub async fn check_batch(
         &self,
         pairs: Vec<(String, String)>,
         concurrency: usize,
     ) -> Vec<CheckOutcome> {
-        let workers = concurrency.clamp(1, 12);
+        let workers = concurrency.clamp(1, 16);
         stream::iter(pairs.into_iter().enumerate())
             .map(|(idx, (stem, tld))| {
                 let scanner = self.clone();
@@ -703,12 +703,100 @@ impl DomainScanner {
             .buffer_unordered(workers)
             .collect::<Vec<_>>()
             .await
-            .into_iter()
-            .collect::<Vec<_>>()
             .tap_sort_by_key(|(idx, _)| *idx)
             .into_iter()
             .map(|(_, outcome)| outcome)
             .collect()
+    }
+
+    /// High-throughput 2-phase sweep for large full-dictionary scans (`> 120` domains):
+    /// 1. Parallel `DoH` NS pre-filter across Cloudflare, Google, and Quad9 eliminates taken domains fast.
+    /// 2. Paced RDAP/WHOIS confirms only the open/NXDOMAIN survivors so registries never rate-limit.
+    pub async fn check_batch_sweep(&self, pairs: Vec<(String, String)>) -> Vec<CheckOutcome> {
+        if pairs.len() <= 120 {
+            return self.check_batch(pairs, 12).await;
+        }
+
+        let total = pairs.len();
+        let mut results: Vec<Option<CheckOutcome>> = vec![None; total];
+        let mut survivors: Vec<(usize, String, String)> = Vec::new();
+
+        // Phase 1: Fast parallel DoH pre-filter (28 workers spread across 3 DoH networks)
+        let phase1: Vec<(usize, String, String, Option<CheckOutcome>)> =
+            stream::iter(pairs.into_iter().enumerate())
+                .map(|(idx, (stem, tld))| {
+                    let scanner = self.clone();
+                    async move {
+                        let clean_stem = stem.trim().to_ascii_lowercase();
+                        let clean_tld = tld
+                            .trim()
+                            .to_ascii_lowercase()
+                            .trim_start_matches('.')
+                            .to_string();
+                        let domain = format!("{clean_stem}.{clean_tld}");
+                        if let Some(cached) = scanner.get_cached(&domain) {
+                            return (idx, clean_stem, clean_tld, Some(cached));
+                        }
+                        let started = Instant::now();
+                        let prefer =
+                            scanner.doh_rr.fetch_add(1, Ordering::Relaxed) % DOH_PROVIDERS.len();
+                        if let Some((0, answers, _)) =
+                            scanner.query_doh(&domain, "NS", prefer).await
+                            && !answers.is_empty()
+                        {
+                            let info = get_tld_info(&clean_tld);
+                            let outcome = CheckOutcome {
+                                domain,
+                                stem: clean_stem.clone(),
+                                tld: clean_tld.clone(),
+                                status: AvailabilityStatus::Taken,
+                                source: "dns".to_string(),
+                                confidence: Confidence::Dns,
+                                registrar: None,
+                                created_at: None,
+                                expires_at: None,
+                                nameservers: answers,
+                                a_records: Vec::new(),
+                                aaaa_records: Vec::new(),
+                                mx_records: Vec::new(),
+                                txt_records: Vec::new(),
+                                latency_ms: started.elapsed().as_millis() as u64,
+                                wholesale_usd: info.wholesale_usd,
+                                renewal_usd: info.renewal_usd,
+                            };
+                            scanner.put_cache(&outcome);
+                            return (idx, clean_stem, clean_tld, Some(outcome));
+                        }
+                        (idx, clean_stem, clean_tld, None)
+                    }
+                })
+                .buffer_unordered(28)
+                .collect()
+                .await;
+
+        for (idx, stem, tld, maybe) in phase1 {
+            if let Some(outcome) = maybe {
+                results[idx] = Some(outcome);
+            } else {
+                survivors.push((idx, stem, tld));
+            }
+        }
+
+        // Phase 2: Authoritative paced RDAP / WHOIS confirmation on NXDOMAIN survivors only
+        let confirmed: Vec<(usize, CheckOutcome)> = stream::iter(survivors)
+            .map(|(idx, stem, tld)| {
+                let scanner = self.clone();
+                async move { (idx, scanner.check_domain(&stem, &tld, false, false).await) }
+            })
+            .buffer_unordered(10)
+            .collect()
+            .await;
+
+        for (idx, outcome) in confirmed {
+            results[idx] = Some(outcome);
+        }
+
+        results.into_iter().flatten().collect()
     }
 }
 
