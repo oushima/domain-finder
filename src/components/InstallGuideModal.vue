@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { Download, Monitor, Smartphone } from '@lucide/vue'
+import { computed, ref } from 'vue'
+import { Check, Copy, Download, Monitor, Smartphone } from '@lucide/vue'
 import LiquidGlassSheet from './LiquidGlassSheet.vue'
 import { t } from '../i18n'
 
@@ -13,6 +13,20 @@ const emit = defineEmits<{
   close: []
   install: []
 }>()
+
+const copiedUrl = ref<string | null>(null)
+
+async function copyAppUrl(url: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(url)
+    copiedUrl.value = url
+    window.setTimeout(() => {
+      if (copiedUrl.value === url) copiedUrl.value = null
+    }, 1800)
+  } catch {
+    /* Clipboard unavailable. */
+  }
+}
 
 const isStandalone = computed(() => {
   if (typeof window === 'undefined') return false
@@ -40,6 +54,7 @@ const orderedGuides = computed(() => {
       title: t.value.installGuide.edgeTitle,
       steps: t.value.installGuide.edgeSteps,
       tip: t.value.installGuide.edgeRefreshTip,
+      manageUrl: 'edge://apps',
     },
     {
       id: 'chrome' as const,
@@ -47,6 +62,7 @@ const orderedGuides = computed(() => {
       title: t.value.installGuide.chromeTitle,
       steps: t.value.installGuide.chromeSteps,
       tip: '',
+      manageUrl: 'chrome://apps',
     },
     {
       id: 'ios' as const,
@@ -54,6 +70,7 @@ const orderedGuides = computed(() => {
       title: t.value.installGuide.iosTitle,
       steps: t.value.installGuide.iosSteps,
       tip: '',
+      manageUrl: '',
     },
     {
       id: 'mac-safari' as const,
@@ -61,6 +78,7 @@ const orderedGuides = computed(() => {
       title: t.value.installGuide.macSafariTitle,
       steps: t.value.installGuide.macSafariSteps,
       tip: '',
+      manageUrl: '',
     },
   ]
   const detected = detectedBrowser.value
@@ -106,25 +124,42 @@ const orderedGuides = computed(() => {
         <section
           v-for="guide in orderedGuides"
           :key="guide.id"
-          class="p-4 rounded-2xl border space-y-2"
+          class="p-4 rounded-2xl border space-y-2.5"
           :class="
             guide.id === detectedBrowser
               ? 'bg-[var(--bg-elevated)] border-[var(--accent-solar)]/45'
               : 'bg-[var(--bg-elevated)]/75 border-[var(--border-subtle)]'
           "
         >
-          <p class="text-sm font-bold text-[var(--ink-primary)] flex items-center gap-2">
-            <component
-              :is="guide.icon"
-              class="w-4 h-4 shrink-0"
-              :class="
-                guide.id === detectedBrowser
-                  ? 'text-[var(--accent-solar)]'
-                  : 'text-[var(--ink-muted)]'
-              "
-            />
-            <span>{{ guide.title }}</span>
-          </p>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="text-sm font-bold text-[var(--ink-primary)] flex items-center gap-2">
+              <component
+                :is="guide.icon"
+                class="w-4 h-4 shrink-0"
+                :class="
+                  guide.id === detectedBrowser
+                    ? 'text-[var(--accent-solar)]'
+                    : 'text-[var(--ink-muted)]'
+                "
+              />
+              <span>{{ guide.title }}</span>
+            </p>
+
+            <button
+              v-if="guide.manageUrl"
+              type="button"
+              class="h-8 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-muted)] hover:border-[var(--accent-solar)] text-xs font-mono font-semibold text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+              @click="copyAppUrl(guide.manageUrl)"
+            >
+              <span>{{ guide.manageUrl }}</span>
+              <Check
+                v-if="copiedUrl === guide.manageUrl"
+                class="w-3.5 h-3.5 text-[var(--status-avail-ink)]"
+              />
+              <Copy v-else class="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+            </button>
+          </div>
+
           <ol
             class="space-y-1.5 text-xs text-[var(--ink-secondary)] leading-relaxed list-decimal pl-4"
           >
@@ -132,9 +167,10 @@ const orderedGuides = computed(() => {
               {{ step }}
             </li>
           </ol>
+
           <p
             v-if="guide.tip"
-            class="text-xs text-[var(--ink-muted)] pt-1 border-t border-[var(--border-subtle)] leading-relaxed"
+            class="text-xs text-[var(--ink-muted)] pt-2 border-t border-[var(--border-subtle)] leading-relaxed"
           >
             {{ guide.tip }}
           </p>
