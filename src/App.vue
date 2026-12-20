@@ -886,14 +886,10 @@ onBeforeUnmount(() => {
     <!-- Sticky Header -->
     <header
       class="sticky top-0 z-30 transition-all duration-200 pt-[var(--safe-top)]"
-      :class="
-        scrolled
-          ? 'liquid-glass border-x-0 border-t-0 rounded-none'
-          : 'bg-transparent border-b border-transparent'
-      "
+      :class="scrolled ? 'liquid-glass-header' : 'bg-transparent border-b border-transparent'"
     >
       <div
-        class="max-w-[960px] mx-auto h-15 pl-[max(14px,var(--safe-left))] pr-[max(14px,var(--safe-right))] sm:px-6 flex items-center justify-between gap-2"
+        class="max-w-[960px] mx-auto h-13 sm:h-15 pl-[max(14px,var(--safe-left))] pr-[max(14px,var(--safe-right))] sm:px-6 flex items-center justify-between gap-2"
       >
         <!-- Brand Mark & Wordmark (never squished on narrow mobile viewports) -->
         <button
