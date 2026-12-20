@@ -31,6 +31,7 @@ import DropdownMenu, { type DropdownOption } from './components/DropdownMenu.vue
 import ExactMatchCard from './components/ExactMatchCard.vue'
 import ExtensionsSheet from './components/ExtensionsSheet.vue'
 import HalftoneSun from './components/HalftoneSun.vue'
+import LegalPage from './components/LegalPage.vue'
 import PatternBuilder from './components/PatternBuilder.vue'
 import SegmentedControl from './components/SegmentedControl.vue'
 import ShortcutsModal from './components/ShortcutsModal.vue'
@@ -114,6 +115,43 @@ const shortcutsOpen = ref(false)
 const resetConfirmOpen = ref(false)
 const inspectedDomain = ref<DomainResult | null>(null)
 const shareCopied = ref(false)
+const activeLegalPage = ref<'privacy' | 'terms' | null>(null)
+
+function readLegalPageFromUrl(): 'privacy' | 'terms' | null {
+  try {
+    const p = new URLSearchParams(location.search).get('page')
+    if (p === 'privacy' || p === 'terms') return p
+  } catch {
+    /* Ignore malformed URLs. */
+  }
+  return null
+}
+
+function openLegalPage(page: 'privacy' | 'terms'): void {
+  activeLegalPage.value = page
+  try {
+    const url = new URL(location.href)
+    url.searchParams.set('page', page)
+    window.history.pushState({ page }, '', url.toString())
+  } catch {
+    /* Fallback to state-only navigation. */
+  }
+}
+
+function closeLegalPage(): void {
+  activeLegalPage.value = null
+  try {
+    const url = new URL(location.href)
+    url.searchParams.delete('page')
+    window.history.pushState({}, '', url.toString())
+  } catch {
+    /* Fallback cleanly. */
+  }
+}
+
+function onPopState(): void {
+  activeLegalPage.value = readLegalPageFromUrl()
+}
 
 interface InstallPromptEvent extends Event {
   prompt: () => Promise<void>
@@ -1215,9 +1253,11 @@ watch(
 )
 
 onMounted(async () => {
+  activeLegalPage.value = readLegalPageFromUrl()
   window.addEventListener('scroll', onScroll, { passive: true })
   window.addEventListener('keydown', onGlobalKeydown)
   window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt)
+  window.addEventListener('popstate', onPopState)
   updateWatcher = watchBuildUpdates(() => isScanning.value)
   void refreshExchangeRates()
 
@@ -1281,6 +1321,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('scroll', onScroll)
   window.removeEventListener('keydown', onGlobalKeydown)
   window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt)
+  window.removeEventListener('popstate', onPopState)
   if (debounceTimer) window.clearTimeout(debounceTimer)
   if (defEnrichTimer) window.clearTimeout(defEnrichTimer)
   defEnrichAbort?.abort()
@@ -1290,7 +1331,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="app-shell min-h-dvh flex flex-col relative overflow-x-clip">
+  <LegalPage
+    v-if="activeLegalPage"
+    :page="activeLegalPage"
+    @back="closeLegalPage"
+    @switch-page="openLegalPage"
+  />
+  <div v-else class="app-shell min-h-dvh flex flex-col relative overflow-x-clip">
     <!-- Sticky Header -->
     <header
       class="sticky top-0 z-30 transition-all duration-200 pt-[var(--safe-top)]"
@@ -1935,6 +1982,29 @@ onBeforeUnmount(() => {
         </button>
       </section>
     </main>
+
+    <!-- Minimal Footer with Privacy Policy & Terms of Service -->
+    <footer
+      class="w-full max-w-[960px] mx-auto px-4 sm:px-6 pt-4 pb-[calc(18px+env(safe-area-inset-bottom,0px))] flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--ink-muted)] border-t border-[var(--border-subtle)]/60"
+    >
+      <span>{{ t.app.footerSpecimen }}</span>
+      <nav class="flex items-center gap-4" aria-label="Legal">
+        <a
+          href="?page=privacy"
+          class="hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
+          @click.prevent="openLegalPage('privacy')"
+        >
+          {{ t.legal.privacyLink }}
+        </a>
+        <a
+          href="?page=terms"
+          class="hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
+          @click.prevent="openLegalPage('terms')"
+        >
+          {{ t.legal.termsLink }}
+        </a>
+      </nav>
+    </footer>
 
     <!-- Liquid Glass Overlays -->
     <ExtensionsSheet

@@ -315,4 +315,58 @@ export const nl: Messages = {
     shortcutHelp: 'Toon sneltoetsen',
     shortcutClose: 'Sluit venster of menu',
   },
+  legal: {
+    back: 'Terug',
+    privacyLink: 'Privacy',
+    termsLink: 'Voorwaarden',
+    lastUpdated: 'Laatst bijgewerkt: december 2026 · Beheerd door Dennis Juman',
+    privacyEyebrow: 'PRIVACYBELEID',
+    privacyTitle: 'Privacybeleid',
+    privacyIntro:
+      'Solaris Domain Name Search werkt zonder account, tracking of eigen gegevensverzameling. Hieronder lees je precies wat er op de achtergrond gebeurt.',
+    privacySections: [
+      {
+        title: '1. Geen accounts, cookies of analytics',
+        body: 'Je hoeft niet in te loggen en Solaris gebruikt geen advertentietrackers, analytics-scripts of trackingcookies. De webapp draait als statische site op GitHub Pages; wij verzamelen, loggen en verkopen geen zoekopdrachten of persoonsgegevens.',
+      },
+      {
+        title: '2. Alleen lokale opslag op je eigen apparaat',
+        body: 'Je gekozen extensies, patroonregels, opgeslagen sets, shortlist, thema, taal en valuta worden uitsluitend lokaal in je browser opgeslagen (IndexedDB en localStorage) zodat ze bewaard blijven na verversen. Deze gegevens verlaten je apparaat niet en verdwijnen direct zodra je filters herstelt of sitegegevens wist.',
+      },
+      {
+        title: '3. Rechtstreekse checks bij publieke diensten',
+        body: 'Voor live beschikbaarheid, definities, wisselkoersen en gebruikersnamen maakt je browser direct verbinding met openbare diensten: DNS-over-HTTPS-resolvers (Cloudflare, Google, DNS.SB), officiële RDAP-registries (zoals Verisign en rdap.org), Wiktionary / Free Dictionary / Datamuse, open wisselkoers-API’s en publieke handle-API’s (GitHub, npm, crates.io, PyPI, Bluesky) wanneer je de Inspector opent. Die diensten verwerken die verzoeken onder hun eigen privacybeleid.',
+      },
+      {
+        title: '4. Geen referrer-lekken',
+        body: 'Solaris hanteert een strikt no-referrer-beleid zodat externe links naar registrars, Wiktionary of sociale netwerken je zoek-URL en filters niet te zien krijgen.',
+      },
+      {
+        title: '5. Lokale MCP-server & open source',
+        body: 'Draai je de bijbehorende Rust MCP-server (solaris-mcp) lokaal, dan blijven alle scans en exports volledig op je eigen machine. De volledige broncode is openbaar inzichtelijk onder GNU AGPL-3.0-only op github.com/oushima/solaris-domain-name-search.',
+      },
+    ],
+    termsEyebrow: 'GEBRUIKSVOORWAARDEN',
+    termsTitle: 'Gebruiksvoorwaarden',
+    termsIntro:
+      'Door Solaris Domain Name Search te gebruiken ga je akkoord met deze heldere voorwaarden.',
+    termsSections: [
+      {
+        title: '1. Alleen een zoektool — geen registrar',
+        body: 'Solaris is een onafhankelijke tool om domeinnamen te ontdekken en op beschikbaarheid te controleren. Wij verkopen, reserveren of registreren zelf geen domeinen; registratie verloopt altijd via een externe registrar naar keuze.',
+      },
+      {
+        title: '2. Beschikbaarheid en prijsindicaties',
+        body: 'Live RDAP-, WHOIS- en DNS-controles tonen de openbare status op het moment van opvragen, en inkoopprijzen zijn indicaties op basis van actuele wisselkoersen. Premium-tarieven van registries of wijzigingen op het laatste moment kunnen afwijken—controleer de definitieve status en prijs altijd bij je registrar.',
+      },
+      {
+        title: '3. Merkenrecht en netjes gebruik',
+        body: 'Een vrij domein betekent niet automatisch dat de naam vrij is van merkrechten. Je bent zelf verantwoordelijk voor het controleren van merkrechten en het naleven van wetgeving en voorwaarden van externe diensten. Misbruik geen openbare RDAP- of DNS-endpoints.',
+      },
+      {
+        title: '4. Open-sourcelicentie zonder garantie',
+        body: 'Solaris Domain Name Search is auteursrechtelijk beschermd door Dennis Juman onder de GNU AGPL-3.0-only-licentie. De software en website worden geleverd zoals ze zijn, zonder enige garantie; wij zijn niet aansprakelijk voor gemiste registraties, prijsverschillen of onderbrekingen.',
+      },
+    ],
+  },
 }

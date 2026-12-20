@@ -307,4 +307,58 @@ export const ja: Messages = {
     shortcutHelp: 'ショートカット一覧',
     shortcutClose: 'ダイアログやメニューを閉じる',
   },
+  legal: {
+    back: '戻る',
+    privacyLink: 'プライバシー',
+    termsLink: '利用規約',
+    lastUpdated: '最終更新: 2026年12月 · 運営: Dennis Juman',
+    privacyEyebrow: 'PRIVACY POLICY',
+    privacyTitle: 'プライバシーポリシー',
+    privacyIntro:
+      'Solaris Domain Name Searchは、アカウント登録・追跡・サーバー側のデータ収集を行わずに動作するよう設計されています。',
+    privacySections: [
+      {
+        title: '1. アカウント・Cookie・解析ツールなし',
+        body: 'ログインは不要で、広告トラッカーやアクセス解析スクリプト、追跡用Cookieは一切使用していません。本アプリはGitHub Pages上の静的サイトとして配信されており、検索履歴や個人情報を当社サーバーで収集・保存・販売することはありません。',
+      },
+      {
+        title: '2. 設定はお使いの端末内のみに保存',
+        body: '選択したTLD、文字ルール、保存済みプリセット、候補リスト、テーマ、言語、通貨設定はすべてブラウザ内（IndexedDB・localStorage）にのみ保存されます。外部へ送信されることはなく、フィルターのリセットやサイトデータの消去でいつでも削除できます。',
+      },
+      {
+        title: '3. 公開インフラへの直接照会',
+        body: '空き状況・辞書定義・為替レート・ハンドル名をリアルタイムに確認するため、ブラウザから各公開サービスへ直接通信します（DNS-over-HTTPS: Cloudflare・Google・DNS.SB、公式RDAPレジストリ: Verisign・rdap.org等、辞書: Wiktionary・Free Dictionary・Datamuse、公開為替API、インスペクター展開時のハンドル確認: GitHub・npm・crates.io・PyPI・Bluesky）。これらの通信は各サービスのプライバシーポリシーに従います。',
+      },
+      {
+        title: '4. リファラー送信の抑止',
+        body: '厳格なno-referrerポリシーを設定しており、レジストラやWiktionaryなどの外部リンク先へSolaris上の検索URLや条件が送信されることはありません。',
+      },
+      {
+        title: '5. ローカルMCPサーバーとオープンソース',
+        body: '付属のRust製MCPサーバー（solaris-mcp）をローカルで実行した場合も、スキャンや書き出し結果はすべてお使いの端末内に留まります。ソースコードはGNU AGPL-3.0-onlyのもと github.com/oushima/solaris-domain-name-search で公開されています。',
+      },
+    ],
+    termsEyebrow: 'TERMS OF SERVICE',
+    termsTitle: '利用規約',
+    termsIntro:
+      'Solaris Domain Name Searchをご利用いただくことで、以下のシンプルな条件に同意したものとみなされます。',
+    termsSections: [
+      {
+        title: '1. 検索ツールでありレジストラではありません',
+        body: 'Solarisはドメイン名の探索と空き状況確認のための独立したツールです。ドメインの販売・予約・登録手続きは行いません。登録はご利用者が選択した外部レジストラ上で行われます。',
+      },
+      {
+        title: '2. 空き状況および参考価格について',
+        body: 'RDAP・WHOIS・DNSの照会結果は照会時点の公開情報であり、表示価格は公開為替レートで換算した原価ベースの目安です。プレミアムドメイン価格や直前の登録状況により実際の購入時と異なる場合があるため、最終的な取得可否と価格は必ずレジストラでご確認ください。',
+      },
+      {
+        title: '3. 商標および適切な利用',
+        body: 'ドメインが取得可能であっても、その名称に関する商標権や使用権を保証するものではありません。商標確認および関係法令・外部サービスの規約遵守はご利用者の責任となります。公開RDAP・DNSへの過度な負荷や不正利用はお控えください。',
+      },
+      {
+        title: '4. オープンソースライセンスと免責',
+        body: 'Solaris Domain Name Searchの著作権はDennis Jumanに帰属し、GNU AGPL-3.0-onlyライセンスで提供されます。本ソフトウェアおよびサイトは現状有姿・無保証で提供され、登録機会の損失・価格差・サービス中断等について一切の責任を負いません。',
+      },
+    ],
+  },
 }

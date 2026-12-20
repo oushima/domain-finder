@@ -313,4 +313,57 @@ export const enUS: Messages = {
     shortcutHelp: 'Show shortcuts',
     shortcutClose: 'Close dialog or menu',
   },
+  legal: {
+    back: 'Back',
+    privacyLink: 'Privacy',
+    termsLink: 'Terms',
+    lastUpdated: 'Last updated: December 2026 · Maintained by Dennis Juman',
+    privacyEyebrow: 'PRIVACY POLICY',
+    privacyTitle: 'Privacy Policy',
+    privacyIntro:
+      'Solaris Domain Name Search is built to work without accounts, tracking, or server-side data collection. Here is exactly what happens when you use the app.',
+    privacySections: [
+      {
+        title: '1. No Accounts, Cookies, or Analytics',
+        body: 'Solaris does not require sign-in and uses no advertising trackers, analytics scripts, or tracking cookies. The web app is served as a static site on GitHub Pages and we do not collect, log, or sell your searches or personal data.',
+      },
+      {
+        title: '2. Local Storage on Your Device Only',
+        body: 'Your TLD selection, pattern rules, saved presets, shortlist, theme, language, and currency preferences are saved strictly in your own browser (IndexedDB and localStorage) so they persist across refreshes. They never leave your device, and resetting filters or clearing browser site data deletes them immediately.',
+      },
+      {
+        title: '3. Direct Queries to Public Infrastructure',
+        body: 'To verify live availability, definitions, exchange rates, and handles, your browser connects directly to public third-party services: DNS-over-HTTPS resolvers (Cloudflare, Google, DNS.SB), authoritative RDAP registries (such as Verisign and rdap.org), Wiktionary / Free Dictionary / Datamuse, open currency exchange APIs, and public handle endpoints (GitHub, npm, crates.io, PyPI, Bluesky) when opening the Domain Inspector. Those services receive standard network requests directly from your device under their own privacy policies.',
+      },
+      {
+        title: '4. No-Referrer Protection',
+        body: 'Solaris sets a strict no-referrer policy so external links (registrars, Wiktionary, or social platforms) do not receive your Solaris search URL or filters.',
+      },
+      {
+        title: '5. Local MCP Server & Open Source',
+        body: 'When running the companion Rust MCP server (solaris-mcp) locally, all dictionary sweeps and exports remain on your local machine. The entire codebase is open source under GNU AGPL-3.0-only at github.com/oushima/solaris-domain-name-search.',
+      },
+    ],
+    termsEyebrow: 'TERMS OF SERVICE',
+    termsTitle: 'Terms of Service',
+    termsIntro: 'By using Solaris Domain Name Search, you agree to these straightforward terms.',
+    termsSections: [
+      {
+        title: '1. Search Tool Only — Not a Registrar',
+        body: 'Solaris is an independent domain discovery and availability verification tool. We do not sell, reserve, broker, or register domain names. All registrations happen on third-party registrars you choose to visit.',
+      },
+      {
+        title: '2. Availability & Price Estimates',
+        body: 'Live RDAP, WHOIS, and DNS checks reflect public registry state at the moment of lookup, and wholesale prices are informational estimates converted using public exchange rates. Premium registry pricing, aftermarket listings, or sudden registrations can differ at checkout—always verify final availability and pricing directly with your registrar.',
+      },
+      {
+        title: '3. Trademarks & Responsible Use',
+        body: 'Finding an available domain does not grant trademark or legal rights to use that name. You are responsible for checking trademarks and complying with applicable laws and third-party API / registrar terms. Do not abuse public RDAP or DNS endpoints.',
+      },
+      {
+        title: '4. Open-Source License & No Warranty',
+        body: 'Solaris Domain Name Search is copyright Dennis Juman and licensed under GNU AGPL-3.0-only. The software and hosted site are provided "as is", without warranties of any kind, and we are not liable for missed registrations, pricing discrepancies, or service interruptions.',
+      },
+    ],
+  },
 }

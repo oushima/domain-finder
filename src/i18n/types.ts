@@ -304,4 +304,18 @@ export interface Messages {
     shortcutHelp: string
     shortcutClose: string
   }
+  legal: {
+    back: string
+    privacyLink: string
+    termsLink: string
+    lastUpdated: string
+    privacyEyebrow: string
+    privacyTitle: string
+    privacyIntro: string
+    privacySections: Array<{ title: string; body: string }>
+    termsEyebrow: string
+    termsTitle: string
+    termsIntro: string
+    termsSections: Array<{ title: string; body: string }>
+  }
 }
