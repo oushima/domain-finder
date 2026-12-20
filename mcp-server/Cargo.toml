@@ -1,0 +1,38 @@
+[package]
+name = "solaris-mcp"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "AGPL-3.0-only"
+authors = ["Dennis Juman"]
+description = "Native Rust MCP server exposing all Solaris domain availability, pattern, multilingual similarity, and dictionary capabilities to coding agents."
+repository = "https://github.com/oushima/domain-finder"
+
+[[bin]]
+name = "solaris-mcp"
+path = "src/main.rs"
+
+[dependencies]
+futures = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std", "io-util", "net", "sync", "time", "fs"] }
+unicode-normalization = "0.1"
+urlencoding = "2"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+too_many_lines = "allow"
+cast_precision_loss = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+struct_excessive_bools = "allow"

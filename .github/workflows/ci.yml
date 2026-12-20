@@ -48,5 +48,12 @@ jobs:
           go vet ./...
           go test -race -v ./...
 
+      - name: Rust MCP format, clippy & tests
+        working-directory: mcp-server
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+
       - name: Production build
         run: npm run build

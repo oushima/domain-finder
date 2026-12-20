@@ -10,7 +10,7 @@ import { basename, join, relative } from 'node:path'
 import { homedir } from 'node:os'
 
 const ROOT = process.cwd()
-const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'coverage', 'test-results'])
+const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'coverage', 'test-results', 'target'])
 const BINARY_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.ico', '.woff2', '.pdf'])
 const FORBIDDEN_FILES = [/^\.env(?:\..+)?$/i, /\.pem$/i, /\.key$/i, /id_rsa/i, /id_ed25519/i]
 

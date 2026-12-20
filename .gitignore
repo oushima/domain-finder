@@ -10,4 +10,5 @@ test-results/
 playwright-report/
 backend/bin/
 backend/domain-finder-server
+mcp-server/target/
 *.log
