@@ -16,7 +16,7 @@ export const ja: Messages = {
     updateAction: '更新する',
   },
   search: {
-    placeholder: 'ドメインやアイデアを検索…',
+    placeholder: 'ドメインやアイデアを検索',
     button: '検索',
     stop: '停止',
     clear: '入力をクリア',
@@ -30,7 +30,7 @@ export const ja: Messages = {
     extensionsTitle: 'ドメイン拡張子（TLD）',
     extensionsSubtitle:
       'チェックしたい拡張子を自由に組み合わせられます。表示価格は上乗せなしの原価ベース参考価格です。',
-    customTldPlaceholder: '任意のTLDを追加（例: jp, ai, nl）',
+    customTldPlaceholder: 'TLDを追加（例: jp, ai）',
     addTld: '追加',
     selectAllPopular: '定番セット',
     pattern: '文字・パターン',
@@ -92,7 +92,7 @@ export const ja: Messages = {
     positionsSubtext:
       '「先頭から2文字目は o」「末尾から1文字目は s」のように、特定の位置にくる文字や文字列をピンポイントで固定できます。',
     addPosition: '位置ルールを追加',
-    positionValuePlaceholder: '文字を入力（例: a、la）',
+    positionValuePlaceholder: '例: a、la',
     posNth: '先頭から{n}文字目',
     posFromEnd: '末尾から{n}文字目',
     lengthLabel: '文字数',
@@ -218,7 +218,7 @@ export const ja: Messages = {
     emptySubtitle:
       '気になる候補のハートをタップすると、ここに追加していつでもエクスポートできます。',
     totalAnnual: '年間目安の合計（{n}件）',
-    notePlaceholder: 'ひとことメモを追加…',
+    notePlaceholder: 'ひとことメモを追加',
     exportCsv: 'CSV',
     exportJson: 'JSON',
     exportMarkdown: 'Markdown',
@@ -238,12 +238,12 @@ export const ja: Messages = {
   currency: {
     label: '通貨',
     auto: '自動（{code}）',
-    searchPlaceholder: '通貨や国名で検索（日本, EUR…）',
+    searchPlaceholder: '通貨や国名で検索',
   },
   presets: {
     title: '保存したフィルタープリセット',
     subtitle: 'ブラウザ内のローカルデータベースに保存され、再読み込みしてもそのまま残ります。',
-    namePlaceholder: 'プリセット名（例：短い1単語 .com）',
+    namePlaceholder: 'プリセット名（例：短い .com）',
     saveButton: 'プリセットを保存',
     savedNotice: '保存しました',
     autoSavedHint: '設定したフィルターはブラウザ内に自動で保存されます。',

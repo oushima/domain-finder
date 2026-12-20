@@ -33,7 +33,7 @@ const props = withDefaults(
     hideLabelOnMobile: false,
     fullWidthMobile: false,
     searchable: false,
-    searchPlaceholder: 'Search…',
+    searchPlaceholder: 'Search',
   },
 )
 
@@ -232,7 +232,7 @@ watch(
       class="liquid-glass absolute top-[calc(100%+8px)] z-50 rounded-2xl p-2"
       :class="[
         align === 'right' ? 'right-0 origin-top-right' : 'left-0 origin-top-left',
-        searchable ? 'w-[308px] max-w-[calc(100vw-24px)]' : 'min-w-[224px]',
+        searchable ? 'w-[min(340px,calc(100vw-24px))]' : 'min-w-[224px]',
       ]"
       :style="floatingStyle"
     >

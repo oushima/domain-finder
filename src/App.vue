@@ -882,10 +882,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="min-h-dvh flex flex-col relative overflow-x-clip">
+  <div class="app-shell min-h-dvh flex flex-col relative overflow-x-clip">
     <!-- Sticky Header -->
     <header
-      class="sticky top-0 z-30 transition-all duration-200 pt-[env(safe-area-inset-top)]"
+      class="sticky top-0 z-30 transition-all duration-200 pt-[var(--safe-top)]"
       :class="
         scrolled
           ? 'liquid-glass border-x-0 border-t-0 rounded-none'
@@ -893,7 +893,7 @@ onBeforeUnmount(() => {
       "
     >
       <div
-        class="max-w-[960px] mx-auto h-15 px-3.5 sm:px-6 flex items-center justify-between gap-2"
+        class="max-w-[960px] mx-auto h-15 pl-[max(14px,var(--safe-left))] pr-[max(14px,var(--safe-right))] sm:px-6 flex items-center justify-between gap-2"
       >
         <!-- Brand Mark & Wordmark (never squished on narrow mobile viewports) -->
         <button
@@ -1018,7 +1018,7 @@ onBeforeUnmount(() => {
 
     <!-- Main Column -->
     <main
-      class="flex-1 relative max-w-[960px] w-full mx-auto px-4 sm:px-6 pb-[calc(44px+env(safe-area-inset-bottom))]"
+      class="flex-1 relative max-w-[960px] w-full mx-auto pl-[max(16px,var(--safe-left))] pr-[max(16px,var(--safe-right))] sm:px-6 pb-[calc(44px+var(--safe-bottom))]"
     >
       <!-- Animated Halftone Sun Hero Canvas -->
       <HalftoneSun :scanning="isScanning" :focused="searchFocused" :compact="hasSearched" />
@@ -1026,7 +1026,7 @@ onBeforeUnmount(() => {
       <!-- Hero Copy (smooth grid-row morph when results appear) -->
       <section
         class="relative transition-[padding] duration-300 ease-out"
-        :class="hasSearched ? 'pt-4 sm:pt-6 pb-4' : 'pt-10 sm:pt-18 pb-6 sm:pb-8'"
+        :class="hasSearched ? 'pt-3 sm:pt-6 pb-4' : 'pt-6 sm:pt-18 pb-6 sm:pb-8'"
       >
         <div class="hero-collapse mb-7 sm:mb-9" :data-collapsed="hasSearched">
           <div>

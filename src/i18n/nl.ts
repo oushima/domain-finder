@@ -16,7 +16,7 @@ export const nl: Messages = {
     updateAction: 'Vernieuwen',
   },
   search: {
-    placeholder: 'Zoek een domein of idee…',
+    placeholder: 'Zoek een domein of idee',
     button: 'Checken',
     stop: 'Stop',
     clear: 'Zoekveld wissen',
@@ -30,7 +30,7 @@ export const nl: Messages = {
     extensionsTitle: 'Domeinextensies',
     extensionsSubtitle:
       'Kies welke extensies je wilt checken. Prijzen zijn een transparante schatting tegen inkoopprijs.',
-    customTldPlaceholder: 'Eigen extensie toevoegen (bijv. nl, be, ai)',
+    customTldPlaceholder: 'Extensie (bijv. nl, be, ai)',
     addTld: 'Toevoegen',
     selectAllPopular: 'Populaire set',
     pattern: 'Patroon & letters',
@@ -90,7 +90,7 @@ export const nl: Messages = {
     positionsSubtext:
       'Zet een letter of stukje tekst vast op een precieze plek (de 1e, 2e of 3e letter, of teruggeteld vanaf het einde).',
     addPosition: 'Positieregel toevoegen',
-    positionValuePlaceholder: 'Letter(s), bijv. a of la',
+    positionValuePlaceholder: 'bijv. a of la',
     posNth: '{n}e vanaf begin',
     posFromEnd: '{n}e vanaf eind',
     lengthLabel: 'Naamlengte',
@@ -215,7 +215,7 @@ export const nl: Messages = {
     emptySubtitle:
       'Bewaar resultaten met het hartje om je shortlist samen te stellen en op elk moment te exporteren.',
     totalAnnual: 'Geschat jaartotaal ({n})',
-    notePlaceholder: 'Voeg een korte notitie toe…',
+    notePlaceholder: 'Voeg een korte notitie toe',
     exportCsv: 'CSV',
     exportJson: 'JSON',
     exportMarkdown: 'Markdown',
@@ -235,12 +235,12 @@ export const nl: Messages = {
   currency: {
     label: 'Valuta',
     auto: 'Automatisch ({code})',
-    searchPlaceholder: 'Zoek valuta of land (EUR, Japan…)',
+    searchPlaceholder: 'Zoek valuta of land',
   },
   presets: {
     title: 'Opgeslagen filtersets',
     subtitle: 'Lokaal bewaard in je browserdatabase — blijft bewaard als je de pagina ververst.',
-    namePlaceholder: 'Naam van set (bijv. Korte .nl woorden)',
+    namePlaceholder: 'Setnaam (bijv. Korte .nl)',
     saveButton: 'Set opslaan',
     savedNotice: 'Bewaard',
     autoSavedHint: 'Actieve filters worden automatisch lokaal in je browser opgeslagen.',

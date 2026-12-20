@@ -142,7 +142,7 @@ function onPointerUp(): void {
 
       <!-- Flexbox Positioning Shell (never collides with Motion transforms) -->
       <div
-        class="fixed inset-0 z-10 pointer-events-none flex p-2 pb-[max(8px,env(safe-area-inset-bottom))]"
+        class="fixed inset-0 z-10 pointer-events-none flex pt-[max(8px,var(--safe-top))] pb-[max(8px,var(--safe-bottom))] pl-[max(8px,var(--safe-left))] pr-[max(8px,var(--safe-right))]"
         :class="
           mode === 'drawer'
             ? 'items-end md:items-stretch justify-center md:justify-end md:p-3'
@@ -151,7 +151,7 @@ function onPointerUp(): void {
       >
         <div
           ref="panelRef"
-          class="liquid-glass pointer-events-auto w-full flex flex-col overflow-hidden will-change-transform rounded-[28px] md:rounded-[24px] max-h-[calc(100dvh-max(24px,env(safe-area-inset-top))-16px)]"
+          class="liquid-glass pointer-events-auto w-full flex flex-col overflow-hidden will-change-transform rounded-[28px] md:rounded-[24px] max-h-[calc(100dvh-max(24px,var(--safe-top))-16px)]"
           :class="
             mode === 'drawer'
               ? 'md:w-[min(456px,calc(100vw-24px))] md:max-h-full'

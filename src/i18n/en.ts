@@ -16,7 +16,7 @@ export const enUS: Messages = {
     updateAction: 'Refresh',
   },
   search: {
-    placeholder: 'Search a domain or idea…',
+    placeholder: 'Search a domain or idea',
     button: 'Scan',
     stop: 'Stop',
     clear: 'Clear search',
@@ -30,7 +30,7 @@ export const enUS: Messages = {
     extensionsTitle: 'Domain extensions',
     extensionsSubtitle:
       'Choose any combination of TLDs to scan. Prices reflect transparent at-cost wholesale estimates.',
-    customTldPlaceholder: 'Add custom TLD (e.g. nl, jp, ai)',
+    customTldPlaceholder: 'Add extension (e.g. nl, ai)',
     addTld: 'Add',
     selectAllPopular: 'Popular set',
     pattern: 'Pattern & letters',
@@ -90,7 +90,7 @@ export const enUS: Messages = {
     positionsSubtext:
       'Lock a letter or fragment to a specific slot (1st, 2nd, 3rd letter, or counting backward from the end).',
     addPosition: 'Add position rule',
-    positionValuePlaceholder: 'Letter(s), e.g. a or la',
+    positionValuePlaceholder: 'e.g. a or la',
     posNth: '{n} from start',
     posFromEnd: '{n} from end',
     lengthLabel: 'Name length',
@@ -212,7 +212,7 @@ export const enUS: Messages = {
     emptyTitle: 'No saved domains yet',
     emptySubtitle: 'Tap the heart on any result to build a shortlist and export it anytime.',
     totalAnnual: 'Est. annual total ({n})',
-    notePlaceholder: 'Add a quick note…',
+    notePlaceholder: 'Add a quick note',
     exportCsv: 'CSV',
     exportJson: 'JSON',
     exportMarkdown: 'Markdown',
@@ -232,12 +232,12 @@ export const enUS: Messages = {
   currency: {
     label: 'Currency',
     auto: 'Auto ({code})',
-    searchPlaceholder: 'Search currency or country (EUR, Japan…)',
+    searchPlaceholder: 'Search currency or country',
   },
   presets: {
     title: 'Saved filter presets',
     subtitle: 'Stored privately in your browser database — stays intact across refreshes.',
-    namePlaceholder: 'Preset name (e.g. Short .com words)',
+    namePlaceholder: 'Preset name (e.g. Short .com)',
     saveButton: 'Save preset',
     savedNotice: 'Saved',
     autoSavedHint: 'Active filters auto-save locally in your browser.',

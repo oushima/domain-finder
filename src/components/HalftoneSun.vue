@@ -175,7 +175,7 @@ watch(
 <template>
   <div
     ref="wrapRef"
-    class="pointer-events-none absolute inset-x-0 -top-10 flex justify-center overflow-hidden select-none"
+    class="pointer-events-none absolute inset-x-0 top-0 sm:-top-10 flex justify-center overflow-hidden select-none"
     aria-hidden="true"
   >
     <canvas
