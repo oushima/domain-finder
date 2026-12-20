@@ -366,4 +366,35 @@ export const enUS: Messages = {
       },
     ],
   },
+  installGuide: {
+    link: 'Install & update app',
+    eyebrow: 'APP & DOCK GUIDE',
+    title: 'Install or refresh Solaris',
+    subtitle:
+      'Add Solaris to your Dock or Home Screen as a standalone app, or refresh a cached icon.',
+    instantButton: 'Install Solaris now',
+    installedNotice: 'You are currently running Solaris in standalone app mode.',
+    edgeTitle: 'Microsoft Edge (macOS / Windows)',
+    edgeSteps: [
+      'Open Solaris in a regular Microsoft Edge window.',
+      'Click the top-right ⋯ menu → Apps → Install this site as an app (or click the install icon in the address bar).',
+    ],
+    edgeRefreshTip:
+      'Seeing an old icon or no install button? Open edge://apps, uninstall the old Solaris entry, then revisit this URL and install again.',
+    chromeTitle: 'Google Chrome',
+    chromeSteps: [
+      'Click the install icon on the right side of the address bar, or open ⋮ → Cast, save, and share → Install page as app.',
+      'To refresh an older shortcut, remove it at chrome://apps and reinstall from this URL.',
+    ],
+    iosTitle: 'iPhone & iPad (Safari)',
+    iosSteps: [
+      'Tap the Share button at the bottom of Safari, then choose Add to Home Screen.',
+      'App code updates automatically on launch. If an icon or title changes, delete the old Home Screen icon and add it again.',
+    ],
+    macSafariTitle: 'Mac (Safari)',
+    macSafariSteps: [
+      'In the top menu bar, click File → Add to Dock.',
+      'To refresh a cached Dock icon after a redesign, delete Solaris from ~/Applications and add it to the Dock again.',
+    ],
+  },
 }

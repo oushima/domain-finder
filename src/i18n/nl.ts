@@ -369,4 +369,35 @@ export const nl: Messages = {
       },
     ],
   },
+  installGuide: {
+    link: 'App installeren & vernieuwen',
+    eyebrow: 'APP & DOCK-HULP',
+    title: 'Solaris installeren of vernieuwen',
+    subtitle:
+      'Zet Solaris als losse app in je Dock of op je beginscherm, of ververs een oud opgeslagen icoon.',
+    instantButton: 'Solaris nu installeren',
+    installedNotice: 'Je gebruikt Solaris al als geïnstalleerde app.',
+    edgeTitle: 'Microsoft Edge (macOS / Windows)',
+    edgeSteps: [
+      'Open Solaris in een gewoon Microsoft Edge-venster.',
+      'Klik rechtsboven op ⋯ → Apps → Deze site installeren als app (of op het installatie-icoon in de adresbalk).',
+    ],
+    edgeRefreshTip:
+      'Zie je nog een oud icoon of geen installatieknop? Ga naar edge://apps, verwijder de oude Solaris-app en installeer opnieuw vanaf deze URL.',
+    chromeTitle: 'Google Chrome',
+    chromeSteps: [
+      'Klik op het installatie-icoon in de adresbalk, of kies ⋮ → Casten, opslaan en delen → Pagina installeren als app.',
+      'Om een oude snelkoppeling te verversen, verwijder je die via chrome://apps en installeer je opnieuw.',
+    ],
+    iosTitle: 'iPhone & iPad (Safari)',
+    iosSteps: [
+      'Tik onderin Safari op de deelknop en kies Zet op beginscherm.',
+      'De app-code werkt zichzelf bij. Als een icoon of naam verandert, verwijder dan het oude icoon van je beginscherm en voeg de app opnieuw toe.',
+    ],
+    macSafariTitle: 'Mac (Safari)',
+    macSafariSteps: [
+      'Klik bovenin de menubalk op Archief → Zet in Dock.',
+      'Om een oud Dock-icoon te verversen, verwijder je Solaris uit ~/Applications en zet je de site opnieuw in het Dock.',
+    ],
+  },
 }

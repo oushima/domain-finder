@@ -31,6 +31,7 @@ import DropdownMenu, { type DropdownOption } from './components/DropdownMenu.vue
 import ExactMatchCard from './components/ExactMatchCard.vue'
 import ExtensionsSheet from './components/ExtensionsSheet.vue'
 import HalftoneSun from './components/HalftoneSun.vue'
+import InstallGuideModal from './components/InstallGuideModal.vue'
 import LegalPage from './components/LegalPage.vue'
 import PatternBuilder from './components/PatternBuilder.vue'
 import SegmentedControl from './components/SegmentedControl.vue'
@@ -112,6 +113,7 @@ const extensionsOpen = ref(false)
 const patternOpen = ref(false)
 const shortlistOpen = ref(false)
 const shortcutsOpen = ref(false)
+const installGuideOpen = ref(false)
 const resetConfirmOpen = ref(false)
 const inspectedDomain = ref<DomainResult | null>(null)
 const shareCopied = ref(false)
@@ -1988,7 +1990,14 @@ onBeforeUnmount(() => {
       class="w-full max-w-[960px] mx-auto px-4 sm:px-6 pt-4 pb-[calc(18px+env(safe-area-inset-bottom,0px))] flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--ink-muted)] border-t border-[var(--border-subtle)]/60"
     >
       <span>{{ t.app.footerSpecimen }}</span>
-      <nav class="flex items-center gap-4" aria-label="Legal">
+      <nav class="flex flex-wrap items-center gap-4" aria-label="Footer">
+        <button
+          type="button"
+          class="hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
+          @click="installGuideOpen = true"
+        >
+          {{ t.installGuide.link }}
+        </button>
         <a
           href="?page=privacy"
           class="hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
@@ -2055,6 +2064,18 @@ onBeforeUnmount(() => {
     />
 
     <ShortcutsModal :open="shortcutsOpen" @close="shortcutsOpen = false" />
+
+    <InstallGuideModal
+      :open="installGuideOpen"
+      :can-prompt="Boolean(installPrompt)"
+      @close="installGuideOpen = false"
+      @install="
+        () => {
+          installGuideOpen = false
+          void triggerPwaInstall()
+        }
+      "
+    />
 
     <ConfirmModal
       :open="resetConfirmOpen"

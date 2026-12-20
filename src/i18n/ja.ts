@@ -361,4 +361,35 @@ export const ja: Messages = {
       },
     ],
   },
+  installGuide: {
+    link: 'アプリの追加・更新方法',
+    eyebrow: 'APP & DOCK GUIDE',
+    title: 'Solarisの追加・アイコン更新',
+    subtitle:
+      'Dockやホーム画面にアプリとして追加したり、古いキャッシュアイコンを更新する手順です。',
+    instantButton: '今すぐSolarisをインストール',
+    installedNotice: '現在、インストール済みのアプリモードで動作しています。',
+    edgeTitle: 'Microsoft Edge（macOS / Windows）',
+    edgeSteps: [
+      '通常のMicrosoft EdgeウィンドウでSolarisを開きます。',
+      '右上の「⋯」メニュー →「アプリ」→「このサイトをアプリとしてインストール」（またはアドレスバー右端のインストールアイコン）をクリックします。',
+    ],
+    edgeRefreshTip:
+      '古いアイコンのまま・インストールボタンが出ない場合は、edge://apps を開いて古いSolarisをアンインストールしてから、このURLから再インストールしてください。',
+    chromeTitle: 'Google Chrome',
+    chromeSteps: [
+      'アドレスバー右端のインストールアイコン、または「⋮」→「キャスト、保存、共有」→「ページをアプリとしてインストール」を選択します。',
+      '古いショートカットを更新したい場合は chrome://apps から削除し、このURLから再度追加してください。',
+    ],
+    iosTitle: 'iPhone・iPad（Safari）',
+    iosSteps: [
+      'Safari下部の共有ボタンをタップし、「ホーム画面に追加」を選択します。',
+      'アプリのコードは起動時に自動更新されます。アイコンや名前が変わった場合は、古いアイコンを削除してから再度追加してください。',
+    ],
+    macSafariTitle: 'Mac（Safari）',
+    macSafariSteps: [
+      '上部メニューバーの「ファイル」→「Dockに追加」をクリックします。',
+      'アイコンを更新したい場合は ~/Applications から古いSolarisを削除し、再度Dockに追加してください。',
+    ],
+  },
 }

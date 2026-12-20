@@ -318,4 +318,21 @@ export interface Messages {
     termsIntro: string
     termsSections: Array<{ title: string; body: string }>
   }
+  installGuide: {
+    link: string
+    eyebrow: string
+    title: string
+    subtitle: string
+    instantButton: string
+    installedNotice: string
+    edgeTitle: string
+    edgeSteps: string[]
+    edgeRefreshTip: string
+    chromeTitle: string
+    chromeSteps: string[]
+    iosTitle: string
+    iosSteps: string[]
+    macSafariTitle: string
+    macSafariSteps: string[]
+  }
 }
