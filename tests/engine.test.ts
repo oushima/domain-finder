@@ -125,6 +125,9 @@ describe('Candidate suggestion & brandability scoring', () => {
       wave: 0,
     })
     expect(multiLang.length).toBeGreaterThanOrEqual(16)
+    // Ensure strong prefix diversity so no single root ever dominates empty discovery
+    const uniquePrefixes = new Set(multiLang.map((c) => c.stem.slice(0, 3)))
+    expect(uniquePrefixes.size).toBeGreaterThanOrEqual(12)
 
     const wave1 = generateCandidates('', 'any', createEmptyRules(), 20, {
       languages: ['nl', 'is', 'ko'],

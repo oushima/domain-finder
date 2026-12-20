@@ -757,17 +757,24 @@ export async function runDomainScan(
       }
     }
 
-    for (const cand of candidates) {
+    candidates.forEach((cand, candIdx) => {
       seenStems.add(cand.stem)
-      const maxTlds = cand.isExact ? tlds.length : Math.min(tlds.length, 3)
-      for (let i = 0; i < maxTlds; i++) {
-        const tld = tlds[i]
+      // Always check ALL selected TLDs on exact matches; for discovery candidates cover every selected TLD
+      const tldsForCand = cand.isExact
+        ? tlds
+        : tlds.length <= 6
+          ? [
+              tlds[candIdx % tlds.length],
+              ...(tlds.length > 1 ? [tlds[(candIdx + 1) % tlds.length]] : []),
+            ]
+          : [tlds[candIdx % tlds.length]]
+      for (const tld of tldsForCand) {
         const domain = `${cand.stem}.${tld}`
         if (jobSeen.has(domain)) continue
         jobSeen.add(domain)
         jobs.push({ cand, tld, domain })
       }
-    }
+    })
     return jobs
   }
 

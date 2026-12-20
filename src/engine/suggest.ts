@@ -618,27 +618,42 @@ function synthesizeBrandables(
 
   const found: string[] = []
   const seen = new Set<string>(excludeStems)
+  const prefixCounts = new Map<string, number>()
+  // Enforce strong prefix diversity unless the user explicitly locked a prefix rule
+  const maxPerPrefix = prefix.length >= 2 ? 6 : 1
 
   const tryWord = (raw: string) => {
     if (found.length >= needed) return
     const w = sanitizeStem(raw)
-    if (!w || w.length < 5 || w.length > 13 || seen.has(w)) return
-    // Avoid awkward triple letters or double identical halves
+    if (!w || w.length < 5 || w.length > 12 || seen.has(w)) return
     if (/(.)\1\1/.test(w)) return
+    const p3 = w.slice(0, 3)
+    if ((prefixCounts.get(p3) ?? 0) >= maxPerPrefix) return
     if (matchesRules(w, rules, true) && isPronounceable(w)) {
       seen.add(w)
+      prefixCounts.set(p3, (prefixCounts.get(p3) ?? 0) + 1)
       found.push(w)
     }
   }
 
-  // Strategy 1: Root-based sleek coined single words (e.g. solvaris, lumetra, akarixo, nordelo)
+  // Prepare interleaved pools across all 3 synthesis strategies so no single root ever dominates
   const rotRoots = rotateArray(seedRoots, wave * 7)
   const rotEndings = rotateArray(BRANDABLE_ENDINGS, wave * 5)
-  for (let i = 0; i < rotRoots.length && found.length < needed; i++) {
-    const root = sanitizeStem(rotRoots[i])
-    if (root.length < 3) continue
-    const base = trimTrailingVowel(root.slice(0, Math.min(root.length, 6)))
-    for (let j = 0; j < rotEndings.length && found.length < needed; j++) {
+  const mergedOnsets = rotateArray(Array.from(new Set(profiles.flatMap((p) => p.onsets))), wave * 5)
+  const mergedNuclei = rotateArray(Array.from(new Set(profiles.flatMap((p) => p.nuclei))), wave * 3)
+  const mergedCodas = rotateArray(Array.from(new Set(profiles.flatMap((p) => p.codas))), wave * 7)
+  const starts = prefix ? [prefix] : mergedOnsets
+  const ends = suffix ? [suffix] : mergedCodas
+
+  const rootTarget = Math.ceil(needed * 0.5)
+  const portTarget = profiles.length >= 2 ? Math.ceil(needed * 0.25) : 0
+
+  // Strategy 1: Outer loop over endings, inner loop over DISTINCT roots (1 per root!)
+  for (let j = 0; j < rotEndings.length && found.length < rootTarget; j++) {
+    for (let i = 0; i < rotRoots.length && found.length < rootTarget; i++) {
+      const root = sanitizeStem(rotRoots[(i + j * 3) % rotRoots.length])
+      if (root.length < 3) continue
+      const base = trimTrailingVowel(root.slice(0, Math.min(root.length, 5)))
       const end = rotEndings[(i + j + wave) % rotEndings.length]
       if (prefix && !base.startsWith(prefix)) {
         tryWord(prefix + base.slice(0, 3) + end)
@@ -653,51 +668,41 @@ function synthesizeBrandables(
     }
   }
 
-  // Strategy 2: Cross-language & multi-profile portmanteau fusions (when 2+ profiles active or wave > 0)
-  if (profiles.length >= 2 && found.length < needed) {
+  // Strategy 2: Cross-language & multi-profile portmanteau fusions (1 per distinct root pair)
+  if (profiles.length >= 2 && found.length < rootTarget + portTarget) {
+    const target = Math.min(needed, rootTarget + portTarget)
     const pA = profiles[wave % profiles.length]
     const pB = profiles[(wave + 1) % profiles.length]
     const rootsA = rotateArray(pA.roots, wave * 3)
     const rootsB = rotateArray(pB.roots, wave * 5)
-    for (let i = 0; i < Math.min(rootsA.length, 14) && found.length < needed; i++) {
-      const a = sanitizeStem(rootsA[i])
-      if (a.length < 3) continue
-      const left = trimTrailingVowel(a.slice(0, Math.min(4, a.length)))
-      for (let j = 0; j < Math.min(rootsB.length, 10) && found.length < needed; j++) {
+    for (let j = 0; j < Math.min(rootsB.length, 10) && found.length < target; j++) {
+      for (let i = 0; i < Math.min(rootsA.length, 14) && found.length < target; i++) {
+        const a = sanitizeStem(rootsA[i])
         const b = sanitizeStem(rootsB[(i + j + wave) % rootsB.length])
-        if (b.length < 3) continue
+        if (a.length < 3 || b.length < 3) continue
+        const left = trimTrailingVowel(a.slice(0, Math.min(4, a.length)))
         const right = b.slice(Math.max(0, b.length - 4))
         tryWord(left + right)
       }
     }
   }
 
-  // Strategy 3: Authentic 3-part phonotactic syllable synthesis from active language profiles
-  const mergedOnsets = rotateArray(Array.from(new Set(profiles.flatMap((p) => p.onsets))), wave * 5)
-  const mergedNuclei = rotateArray(Array.from(new Set(profiles.flatMap((p) => p.nuclei))), wave * 3)
-  const mergedCodas = rotateArray(Array.from(new Set(profiles.flatMap((p) => p.codas))), wave * 7)
-
-  const starts = prefix ? [prefix] : mergedOnsets
-  const ends = suffix ? [suffix] : mergedCodas
-
-  for (let aIdx = 0; aIdx < starts.length && found.length < needed; aIdx++) {
-    const a = starts[aIdx]
-    for (let bIdx = 0; bIdx < Math.min(mergedNuclei.length, 10) && found.length < needed; bIdx++) {
-      const b = mergedNuclei[(aIdx + bIdx + wave) % mergedNuclei.length]
-      const midCons = mergedOnsets[(aIdx * 3 + bIdx + wave + 2) % mergedOnsets.length]
-      for (let cIdx = 0; cIdx < Math.min(ends.length, 8) && found.length < needed; cIdx++) {
-        const c = ends[(aIdx + bIdx * 2 + cIdx + wave) % ends.length]
-        if (contains) {
-          tryWord(a + contains + c)
-          tryWord(a + b + contains + c)
-          tryWord(contains + b + c)
-        }
-        // Favor 6-9 char 3-syllable brandables on waves >= 1 for much higher .com availability
-        if (wave >= 1) {
-          tryWord(a + b + midCons + c)
-        }
-        tryWord(a + b + c)
+  // Strategy 3: Authentic phonotactic syllable synthesis (outer loop rotates onsets for full alphabet spread)
+  for (let round = 0; round < 6 && found.length < needed; round++) {
+    for (let aIdx = 0; aIdx < starts.length && found.length < needed; aIdx++) {
+      const a = starts[(aIdx + round * 3) % starts.length]
+      const b = mergedNuclei[(aIdx + round * 5 + wave) % mergedNuclei.length]
+      const midCons = mergedOnsets[(aIdx * 3 + round * 2 + wave + 2) % mergedOnsets.length]
+      const c = ends[(aIdx * 2 + round * 3 + wave) % ends.length]
+      if (contains) {
+        tryWord(a + contains + c)
+        tryWord(a + b + contains + c)
+        tryWord(contains + b + c)
       }
+      if (wave >= 1 || round % 2 === 0) {
+        tryWord(a + b + midCons + c)
+      }
+      tryWord(a + b + c)
     }
   }
 

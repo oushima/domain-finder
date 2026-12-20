@@ -159,7 +159,6 @@ const topPicks = computed<DomainResult[]>(() => {
   const fresh = results.value
     .filter((r) => r.status === 'available' && (!exact || r.domain !== exact.domain))
     .sort((a, b) => b.score - a.score)
-    .slice(0, 3)
   if (fresh.length > 0) return fresh
   // Keep previous top picks smoothly during rapid typing so the page never collapses/jumps
   return isScanning.value ? lastTopPicks.value : []

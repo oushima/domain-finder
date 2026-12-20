@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Heart, Sparkles } from '@lucide/vue'
+import { ref } from 'vue'
+import { ChevronLeft, ChevronRight, Heart, Sparkles } from '@lucide/vue'
 import type { DomainResult } from '../engine/scanner'
 import { formatPrice } from '../lib/currency'
 import { t } from '../i18n'
@@ -14,6 +15,13 @@ const emit = defineEmits<{
   toggleSave: [result: DomainResult]
   inspect: [result: DomainResult]
 }>()
+
+const trackRef = ref<HTMLDivElement | null>(null)
+
+function scrollTrack(dir: -1 | 1): void {
+  if (!trackRef.value) return
+  trackRef.value.scrollBy({ left: dir * 310, behavior: 'smooth' })
+}
 
 function onHeartClick(event: MouseEvent, item: DomainResult): void {
   const icon = (event.currentTarget as HTMLElement)?.querySelector('svg')
@@ -33,18 +41,43 @@ function onHeartClick(event: MouseEvent, item: DomainResult): void {
           class="text-base font-bold tracking-tight text-[var(--ink-primary)] flex items-center gap-1.5"
         >
           <Sparkles class="w-4 h-4 text-[var(--accent-solar)]" />
-          {{ t.results.topPicksTitle }}
+          <span>{{ t.results.topPicksTitle }}</span>
+          <span
+            class="ml-1 px-2 py-0.5 rounded-full bg-[var(--bg-muted)] font-mono text-[11px] font-semibold text-[var(--ink-secondary)] tabular-nums"
+          >
+            {{ picks.length }}
+          </span>
         </h3>
+      </div>
+
+      <div v-if="picks.length > 3" class="hidden md:flex items-center gap-1.5">
+        <button
+          type="button"
+          class="w-8 h-8 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] flex items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
+          aria-label="Scroll left"
+          @click="scrollTrack(-1)"
+        >
+          <ChevronLeft class="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          class="w-8 h-8 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] flex items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
+          aria-label="Scroll right"
+          @click="scrollTrack(1)"
+        >
+          <ChevronRight class="w-4 h-4" />
+        </button>
       </div>
     </div>
 
     <div
-      class="flex md:grid md:grid-cols-3 gap-3 overflow-x-auto md:overflow-visible snap-x snap-mandatory no-scrollbar pb-1 -mx-4 px-4 scroll-px-4 sm:-mx-6 sm:px-6 sm:scroll-px-6 md:mx-0 md:px-0 md:scroll-px-0"
+      ref="trackRef"
+      class="flex gap-3 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1 -mx-4 px-4 scroll-px-4 sm:-mx-6 sm:px-6 sm:scroll-px-6 md:mx-0 md:px-0 md:scroll-px-0"
     >
       <article
-        v-for="(item, idx) in picks.slice(0, 3)"
+        v-for="(item, idx) in picks"
         :key="item.domain"
-        class="snap-start snap-always shrink-0 w-[78vw] max-w-[300px] md:w-auto md:max-w-none relative p-4 rounded-[18px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-solar)]/50 transition-colors flex flex-col justify-between gap-3 overflow-hidden"
+        class="snap-start snap-always shrink-0 w-[78vw] max-w-[300px] md:w-[292px] relative p-4 rounded-[18px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-solar)]/50 transition-colors flex flex-col justify-between gap-3 overflow-hidden"
         @pointerdown="
           $event.pointerType === 'mouse' && pressSpring($event.currentTarget as HTMLElement, true)
         "
@@ -61,7 +94,9 @@ function onHeartClick(event: MouseEvent, item: DomainResult): void {
             <span
               class="inline-flex items-center gap-1.5 font-mono text-[11px] text-[var(--ink-muted)]"
             >
-              <span class="font-semibold text-[var(--accent-solar)]">#0{{ idx + 1 }}</span>
+              <span class="font-semibold text-[var(--accent-solar)]"
+                >#{{ String(idx + 1).padStart(2, '0') }}</span
+              >
               <span>·</span>
               <span class="tabular-nums">{{ item.score }}/100</span>
             </span>
