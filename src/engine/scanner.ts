@@ -251,9 +251,9 @@ const DOH_PROVIDERS = [
       `https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=${type}`,
   },
   {
-    host: 'dns.quad9.net',
+    host: 'doh.sb',
     buildUrl: (domain: string, type: string) =>
-      `https://dns.quad9.net:5053/dns-query?name=${encodeURIComponent(domain)}&type=${type}`,
+      `https://doh.sb/dns-query?name=${encodeURIComponent(domain)}&type=${type}`,
   },
 ] as const
 
@@ -476,7 +476,7 @@ export async function verifyDomainEdge(
     if (nsRes && nsRes.status === 3) {
       const second = await queryDohWithFailover(domain, 'NS', signal, nsRes.providerIndex + 1)
       const finalLatency = Math.round(performance.now() - started)
-      if (second && second.status === 0 && second.answers.length > 0) {
+      if (second && second.status === 0) {
         const result: Omit<CachedCheck, 'expiresAtMs'> = {
           status: 'taken',
           source: 'dns',
@@ -487,14 +487,22 @@ export async function verifyDomainEdge(
         putCache(domain, result)
         return result
       }
-      const result: Omit<CachedCheck, 'expiresAtMs'> = {
-        status: 'available',
+      if (second && second.status === 3) {
+        const result: Omit<CachedCheck, 'expiresAtMs'> = {
+          status: 'available',
+          source: 'dns',
+          confidence: 'dns',
+          latencyMs: finalLatency,
+        }
+        putCache(domain, result)
+        return result
+      }
+      return {
+        status: 'unknown',
         source: 'dns',
         confidence: 'dns',
         latencyMs: finalLatency,
       }
-      putCache(domain, result)
-      return result
     }
 
     const aRes = await queryDohWithFailover(domain, 'A', signal, 0)
@@ -695,8 +703,10 @@ async function runEdgeWorkerBatch(
   }
 
   // 3-stage high-throughput sweep for large batches (> 100 or sweepAll):
-  // Stage 1: 24 concurrent DoH workers across Cloudflare + Google + Quad9 eliminate taken domains fast.
-  // Stage 2: Second independent DoH provider cross-checks NXDOMAIN survivors.
+  // Stage 1: 24 concurrent DoH workers across Cloudflare + Google + DNS.SB eliminate taken domains fast.
+  //          Only explicit NXDOMAIN (Status=3) advances — NOERROR/NODATA (Status=0) is taken, and
+  //          SERVFAIL/timeout (lame nameservers) is marked unknown rather than a false positive.
+  // Stage 2: Second independent DoH provider must ALSO return explicit NXDOMAIN (Status=3).
   // Stage 3: Paced RDAP confirms top open survivors so registries never rate-limit or stall.
   const useTwoPhase = fastSweep || jobs.length > 100
   let rdapQueue: ScanJob[] = jobs
@@ -731,20 +741,16 @@ async function runEdgeWorkerBatch(
             continue
           }
           const started = performance.now()
-          const { signal: reqSig, cleanup } = withTimeoutSignal(signal, 3200)
+          const { signal: reqSig, cleanup } = withTimeoutSignal(signal, 1800)
           let firstProvider = 0
+          let isExplicitNxdomain = false
           try {
             const preferIdx = dohRoundRobin++ % DOH_PROVIDERS.length
             firstProvider = preferIdx
             const nsRes = await queryDohWithFailover(job.domain, 'NS', reqSig, preferIdx)
             if (signal.aborted) return
             if (nsRes) firstProvider = nsRes.providerIndex
-            if (
-              nsRes &&
-              nsRes.status === 0 &&
-              nsRes.answers.length > 0 &&
-              !(idx === 0 && job.cand.isExact)
-            ) {
+            if (nsRes && nsRes.status === 0 && !(idx === 0 && job.cand.isExact)) {
               const latencyMs = Math.round(performance.now() - started)
               const result: Omit<CachedCheck, 'expiresAtMs'> = {
                 status: 'taken',
@@ -761,19 +767,34 @@ async function runEdgeWorkerBatch(
               })
               continue
             }
+            if (nsRes && nsRes.status === 3) {
+              isExplicitNxdomain = true
+            }
           } catch {
-            /* Fall through to Stage 2 verification. */
+            /* SERVFAIL or timeout — handled cleanly below without false positive. */
           } finally {
             cleanup()
           }
-          survivors.push({ job, firstProvider })
+          if (isExplicitNxdomain || (idx === 0 && job.cand.isExact)) {
+            survivors.push({ job, firstProvider })
+          } else {
+            enqueueResult({
+              ...base,
+              status: 'unknown',
+              source: 'dns',
+              confidence: 'dns',
+              latencyMs: Math.round(performance.now() - started),
+              checkedAtMs: Date.now(),
+            })
+          }
         }
       }
       await Promise.all(Array.from({ length: dohWorkers }, () => dohWorker()))
 
-      // Stage 2: Cross-verify survivors with an independent second DoH provider; cap RDAP per wave when fastSweep
+      // Stage 2: Cross-verify survivors with an independent second DoH provider; only dual-NXDOMAIN
+      // domains advance to Stage 3 paced RDAP confirmation.
       const rdapCandidates: ScanJob[] = []
-      const rdapCap = fastSweep ? 32 : survivors.length
+      const rdapCap = fastSweep ? 40 : survivors.length
       let p2Cursor = 0
       const p2Workers = Math.min(16, survivors.length)
       const p2Worker = async () => {
@@ -781,7 +802,8 @@ async function runEdgeWorkerBatch(
           const item = survivors[p2Cursor++]
           const base = byDomain.get(item.job.domain)
           if (!base) continue
-          const { signal: reqSig, cleanup } = withTimeoutSignal(signal, 3000)
+          const { signal: reqSig, cleanup } = withTimeoutSignal(signal, 2200)
+          let secondNxdomain = false
           try {
             const second = await queryDohWithFailover(
               item.job.domain,
@@ -790,7 +812,7 @@ async function runEdgeWorkerBatch(
               item.firstProvider + 1,
             )
             if (signal.aborted) return
-            if (second && second.status === 0 && second.answers.length > 0) {
+            if (second && second.status === 0) {
               const result: Omit<CachedCheck, 'expiresAtMs'> = {
                 status: 'taken',
                 source: 'dns',
@@ -802,10 +824,23 @@ async function runEdgeWorkerBatch(
               enqueueResult({ ...base, ...result, checkedAtMs: Date.now() })
               continue
             }
+            if (second && second.status === 3) {
+              secondNxdomain = true
+            }
           } catch {
-            /* Fall through cleanly. */
+            /* Timeout or SERVFAIL — never mark as available. */
           } finally {
             cleanup()
+          }
+          if (!secondNxdomain && !item.job.cand.isExact) {
+            enqueueResult({
+              ...base,
+              status: 'unknown',
+              source: 'dns',
+              confidence: 'dns',
+              checkedAtMs: Date.now(),
+            })
+            continue
           }
           if (rdapCandidates.length < rdapCap) {
             rdapCandidates.push(item.job)

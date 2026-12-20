@@ -1270,9 +1270,27 @@ pub fn rank_similar_words_multi<S: std::hash::BuildHasher>(
 }
 
 pub(crate) fn strip_html(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
+    // Strip <style>...</style> and <script>...</script> blocks completely before tag removal
+    // so MediaWiki inline CSS (.mw-parser-output {...}) never leaks into definitions.
+    let mut cleaned = html.to_string();
+    for tag in ["style", "script"] {
+        let open_needle = format!("<{tag}");
+        let close_needle = format!("</{tag}>");
+        loop {
+            let lower = cleaned.to_ascii_lowercase();
+            let Some(start) = lower.find(&open_needle) else {
+                break;
+            };
+            let end = lower[start..]
+                .find(&close_needle)
+                .map_or(cleaned.len(), |rel| start + rel + close_needle.len());
+            cleaned.replace_range(start..end, " ");
+        }
+    }
+
+    let mut out = String::with_capacity(cleaned.len());
     let mut in_tag = false;
-    for ch in html.chars() {
+    for ch in cleaned.chars() {
         match ch {
             '<' => {
                 in_tag = true;
@@ -1292,4 +1310,15 @@ pub(crate) fn strip_html(html: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_html;
+
+    #[test]
+    fn strip_html_removes_mediawiki_style_and_script_blocks() {
+        let raw = "to place; to put <style data-mw-deduplicate=\"TemplateStyles:r1\">.mw-parser-output .tag{font-style:italic}</style> to <b>lay</b><script>alert(1)</script>";
+        assert_eq!(strip_html(raw), "to place; to put to lay");
+    }
 }

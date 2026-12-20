@@ -47,8 +47,10 @@ function persistCache(): void {
   }
 }
 
-function stripHtml(html: string): string {
+export function stripHtml(html: string): string {
   return html
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&')

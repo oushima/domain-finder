@@ -49,7 +49,7 @@ impl SolarisServer {
             .user_agent(format!(
                 "{SERVER_NAME}/{SERVER_VERSION} (+https://github.com/oushima/domain-finder)"
             ))
-            .pool_max_idle_per_host(6)
+            .pool_max_idle_per_host(32)
             .build()?;
         let scanner = DomainScanner::new(client.clone());
         let dicts = DictionaryStore::discover(dicts_dir);

@@ -19,6 +19,7 @@ import { enUS } from '../src/i18n/en'
 import { ja } from '../src/i18n/ja'
 import { nl } from '../src/i18n/nl'
 import { convertFromUsd, formatPrice } from '../src/lib/currency'
+import { stripHtml } from '../src/lib/definitions'
 import { WORLD_LANGUAGES } from '../src/lib/languages'
 import { buildShareUrl, parseShareUrl } from '../src/lib/shareUrl'
 import {
@@ -373,5 +374,12 @@ describe('Native localization parity & PWA version hash', () => {
     expect(matchesSoundFeel('sparkle', 'grounded')).toBe(false)
     expect(matchesSoundFeel('fluffie', 'grounded')).toBe(false)
     expect(matchesSoundFeel('lumielle', 'grounded')).toBe(false)
+
+    // Verify Wiktionary <style> / <script> blocks are stripped cleanly from definitions
+    expect(
+      stripHtml(
+        'to place; to put <style data-mw-deduplicate="TemplateStyles:r1">.mw-parser-output .tag{font-style:italic}</style> to <b>lay</b><script>alert(1)</script>',
+      ),
+    ).toBe('to place; to put to lay')
   })
 })

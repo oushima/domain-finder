@@ -117,9 +117,9 @@ const DOH_PROVIDERS: &[(&str, DohUrlBuilder)] = &[
             urlencoding::encode(domain)
         )
     }),
-    ("dns.quad9.net", |domain, rr| {
+    ("doh.sb", |domain, rr| {
         format!(
-            "https://dns.quad9.net:5053/dns-query?name={}&type={rr}",
+            "https://doh.sb/dns-query?name={}&type={rr}",
             urlencoding::encode(domain)
         )
     }),
@@ -223,6 +223,17 @@ impl DomainScanner {
         rr_type: &str,
         prefer_idx: usize,
     ) -> Option<(i32, Vec<String>, usize)> {
+        self.query_doh_timeout(domain, rr_type, prefer_idx, Duration::from_millis(3200))
+            .await
+    }
+
+    async fn query_doh_timeout(
+        &self,
+        domain: &str,
+        rr_type: &str,
+        prefer_idx: usize,
+        timeout: Duration,
+    ) -> Option<(i32, Vec<String>, usize)> {
         for offset in 0..DOH_PROVIDERS.len() {
             let idx = (prefer_idx + offset) % DOH_PROVIDERS.len();
             let (host, build_url) = DOH_PROVIDERS[idx];
@@ -235,7 +246,7 @@ impl DomainScanner {
                 .client
                 .get(url)
                 .header("Accept", "application/dns-json")
-                .timeout(Duration::from_millis(3200))
+                .timeout(timeout)
                 .send()
                 .await
             else {
@@ -603,8 +614,9 @@ impl DomainScanner {
         if let Some((3, _, first_idx)) = ns_res {
             let second = self.query_doh(&domain, "NS", first_idx + 1).await;
             let (status, nameservers) = match second {
-                Some((0, ans, _)) if !ans.is_empty() => (AvailabilityStatus::Taken, ans),
-                _ => (AvailabilityStatus::Available, Vec::new()),
+                Some((0, ans, _)) => (AvailabilityStatus::Taken, ans),
+                Some((3, _, _)) => (AvailabilityStatus::Available, Vec::new()),
+                _ => (AvailabilityStatus::Unknown, Vec::new()),
             };
             let outcome = CheckOutcome {
                 domain,
@@ -726,7 +738,9 @@ impl DomainScanner {
         let mut results: Vec<Option<CheckOutcome>> = vec![None; total];
         let mut nx_survivors: Vec<(usize, String, String, usize)> = Vec::new();
 
-        // Stage 1: Fast parallel DoH pre-filter (60 workers spread across Cloudflare, Google & Quad9)
+        // Stage 1: Fast parallel DoH pre-filter (60 workers spread across Cloudflare, Google & DNS.SB)
+        // Genuine unregistered domains return NXDOMAIN (Status=3) from TLD servers in ~40-160ms,
+        // whereas lame/dead registered domains stall or return SERVFAIL (Status=2) / NODATA (Status=0).
         let stage1: Vec<SweepStage1Item> = stream::iter(pairs.into_iter().enumerate())
             .map(|(idx, (stem, tld))| {
                 let scanner = self.clone();
@@ -750,10 +764,13 @@ impl DomainScanner {
                     let started = Instant::now();
                     let prefer =
                         scanner.doh_rr.fetch_add(1, Ordering::Relaxed) % DOH_PROVIDERS.len();
-                    let ns_res = scanner.query_doh(&domain, "NS", prefer).await;
+                    let ns_res = scanner
+                        .query_doh_timeout(&domain, "NS", prefer, Duration::from_millis(1600))
+                        .await;
                     let info = get_tld_info(&clean_tld);
                     match ns_res {
-                        Some((0, answers, _)) if !answers.is_empty() => {
+                        // NOERROR (Status=0): domain exists in DNS (even NODATA with empty NS answers)
+                        Some((0, answers, _)) => {
                             let outcome = CheckOutcome {
                                 domain,
                                 stem: clean_stem.clone(),
@@ -782,6 +799,7 @@ impl DomainScanner {
                                 first_provider: None,
                             }
                         }
+                        // Only explicit NXDOMAIN (Status=3) advances to Stage 2
                         Some((3, _, first_idx)) => SweepStage1Item {
                             idx,
                             stem: clean_stem,
@@ -789,13 +807,35 @@ impl DomainScanner {
                             resolved: None,
                             first_provider: Some(first_idx),
                         },
-                        _ => SweepStage1Item {
-                            idx,
-                            stem: clean_stem,
-                            tld: clean_tld,
-                            resolved: None,
-                            first_provider: Some(prefer),
-                        },
+                        // SERVFAIL (Status=2), timeout, or transient error: never treat as open NXDOMAIN
+                        _ => {
+                            let outcome = CheckOutcome {
+                                domain,
+                                stem: clean_stem.clone(),
+                                tld: clean_tld.clone(),
+                                status: AvailabilityStatus::Unknown,
+                                source: "dns".to_string(),
+                                confidence: Confidence::Dns,
+                                registrar: None,
+                                created_at: None,
+                                expires_at: None,
+                                nameservers: Vec::new(),
+                                a_records: Vec::new(),
+                                aaaa_records: Vec::new(),
+                                mx_records: Vec::new(),
+                                txt_records: Vec::new(),
+                                latency_ms: started.elapsed().as_millis() as u64,
+                                wholesale_usd: info.wholesale_usd,
+                                renewal_usd: info.renewal_usd,
+                            };
+                            SweepStage1Item {
+                                idx,
+                                stem: clean_stem,
+                                tld: clean_tld,
+                                resolved: Some(outcome),
+                                first_provider: None,
+                            }
+                        }
                     }
                 }
             })
@@ -816,7 +856,8 @@ impl DomainScanner {
             }
         }
 
-        // Stage 2: Independent second DoH provider cross-check on all NXDOMAIN survivors
+        // Stage 2: Independent second DoH provider cross-check on all explicit NXDOMAIN survivors.
+        // Only candidates where the second resolver ALSO returns Status=3 (NXDOMAIN) proceed to Stage 3.
         let mut open_survivors: Vec<(usize, String, String)> = Vec::new();
         let stage2: Vec<(usize, String, String, Option<CheckOutcome>)> = stream::iter(nx_survivors)
             .map(|(idx, stem, tld, first_idx)| {
@@ -825,35 +866,62 @@ impl DomainScanner {
                     let domain = format!("{stem}.{tld}");
                     let started = Instant::now();
                     let second = scanner
-                        .query_doh(&domain, "NS", (first_idx + 1) % DOH_PROVIDERS.len())
+                        .query_doh_timeout(
+                            &domain,
+                            "NS",
+                            (first_idx + 1) % DOH_PROVIDERS.len(),
+                            Duration::from_millis(2000),
+                        )
                         .await;
                     let info = get_tld_info(&tld);
-                    if let Some((0, answers, _)) = second
-                        && !answers.is_empty()
-                    {
-                        let outcome = CheckOutcome {
-                            domain,
-                            stem: stem.clone(),
-                            tld: tld.clone(),
-                            status: AvailabilityStatus::Taken,
-                            source: "dns".to_string(),
-                            confidence: Confidence::Dns,
-                            registrar: None,
-                            created_at: None,
-                            expires_at: None,
-                            nameservers: answers,
-                            a_records: Vec::new(),
-                            aaaa_records: Vec::new(),
-                            mx_records: Vec::new(),
-                            txt_records: Vec::new(),
-                            latency_ms: started.elapsed().as_millis() as u64,
-                            wholesale_usd: info.wholesale_usd,
-                            renewal_usd: info.renewal_usd,
-                        };
-                        scanner.put_cache(&outcome);
-                        return (idx, stem, tld, Some(outcome));
+                    match second {
+                        Some((3, _, _)) => (idx, stem, tld, None),
+                        Some((0, answers, _)) => {
+                            let outcome = CheckOutcome {
+                                domain,
+                                stem: stem.clone(),
+                                tld: tld.clone(),
+                                status: AvailabilityStatus::Taken,
+                                source: "dns".to_string(),
+                                confidence: Confidence::Dns,
+                                registrar: None,
+                                created_at: None,
+                                expires_at: None,
+                                nameservers: answers,
+                                a_records: Vec::new(),
+                                aaaa_records: Vec::new(),
+                                mx_records: Vec::new(),
+                                txt_records: Vec::new(),
+                                latency_ms: started.elapsed().as_millis() as u64,
+                                wholesale_usd: info.wholesale_usd,
+                                renewal_usd: info.renewal_usd,
+                            };
+                            scanner.put_cache(&outcome);
+                            (idx, stem, tld, Some(outcome))
+                        }
+                        _ => {
+                            let outcome = CheckOutcome {
+                                domain,
+                                stem: stem.clone(),
+                                tld: tld.clone(),
+                                status: AvailabilityStatus::Unknown,
+                                source: "dns".to_string(),
+                                confidence: Confidence::Dns,
+                                registrar: None,
+                                created_at: None,
+                                expires_at: None,
+                                nameservers: Vec::new(),
+                                a_records: Vec::new(),
+                                aaaa_records: Vec::new(),
+                                mx_records: Vec::new(),
+                                txt_records: Vec::new(),
+                                latency_ms: started.elapsed().as_millis() as u64,
+                                wholesale_usd: info.wholesale_usd,
+                                renewal_usd: info.renewal_usd,
+                            };
+                            (idx, stem, tld, Some(outcome))
+                        }
                     }
-                    (idx, stem, tld, None)
                 }
             })
             .buffer_unordered(40)
@@ -870,7 +938,7 @@ impl DomainScanner {
 
         // Keep original order so top-scored/curated candidates are RDAP-confirmed first
         open_survivors.sort_by_key(|(idx, _, _)| *idx);
-        let confirm_n = rdap_confirm_cap.clamp(20, 140).min(open_survivors.len());
+        let confirm_n = rdap_confirm_cap.clamp(20, 200).min(open_survivors.len());
         let to_rdap: Vec<(usize, String, String)> = open_survivors.drain(..confirm_n).collect();
 
         // Remaining dual-DoH-verified open survivors marked available (dns) without hammering RDAP
