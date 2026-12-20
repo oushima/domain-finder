@@ -57,9 +57,12 @@ export interface Messages {
     nature: string
     craft: string
     playful: string
-    japanese: string
-    dutch: string
-    blend: string
+    searchPlaceholder: string
+    resetAuto: string
+    sectionStyles: string
+    sectionLanguages: string
+    languagesCount: string
+    selectedCount: string
   }
   tldCategories: {
     popular: string
@@ -151,6 +154,8 @@ export interface Messages {
     registrarLabel: string
     expiresLabel: string
     scoreLabel: string
+    scanMore: string
+    scanningMore: string
   }
   reasons: {
     ultra_short: string

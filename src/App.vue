@@ -33,6 +33,7 @@ import PatternBuilder from './components/PatternBuilder.vue'
 import SegmentedControl from './components/SegmentedControl.vue'
 import ShortcutsModal from './components/ShortcutsModal.vue'
 import ShortlistDrawer from './components/ShortlistDrawer.vue'
+import ToneLanguageMenu from './components/ToneLanguageMenu.vue'
 import TopPicksStrip from './components/TopPicksStrip.vue'
 import {
   countActiveRules,
@@ -43,7 +44,7 @@ import {
   type PatternRules,
 } from './engine/patterns'
 import { runDomainScan, type DomainResult } from './engine/scanner'
-import type { VibeId } from './engine/suggest'
+import type { StyleTone, VibeId } from './engine/suggest'
 import { DEFAULT_TLDS } from './engine/tlds'
 import { currentLocale, fmt, LOCALES, setLocale, t, type Locale } from './i18n'
 import {
@@ -76,9 +77,13 @@ import { updateAvailable, watchBuildUpdates } from './lib/version'
 const query = ref('')
 const selectedTlds = ref<string[]>([...DEFAULT_TLDS])
 const rules = ref<PatternRules>(createEmptyRules())
-const vibe = ref<VibeId>('any')
+const selectedTones = ref<StyleTone[]>([])
+const selectedLanguages = ref<string[]>([])
+const vibe = computed<VibeId>(() => selectedTones.value[0] ?? 'any')
 const availabilityFilter = ref<'all' | 'available' | 'taken'>('all')
 const sortBy = ref<'best' | 'shortest' | 'price'>('best')
+const scanWave = ref(0)
+const isScanningMore = ref(false)
 
 // Live Scan State
 const results = ref<DomainResult[]>([])
@@ -352,19 +357,6 @@ const availabilitySegments = computed(() => [
   },
 ])
 
-const vibeOptions = computed<DropdownOption[]>(() => [
-  { value: 'any', label: t.value.vibes.any },
-  { value: 'japanese', label: t.value.vibes.japanese, flag: 'JP', meta: 'CVCV' },
-  { value: 'dutch', label: t.value.vibes.dutch, flag: 'NL', meta: 'NL' },
-  { value: 'blend', label: t.value.vibes.blend, meta: 'Mix' },
-  { value: 'solar', label: t.value.vibes.solar },
-  { value: 'minimal', label: t.value.vibes.minimal },
-  { value: 'tech', label: t.value.vibes.tech },
-  { value: 'nature', label: t.value.vibes.nature },
-  { value: 'craft', label: t.value.vibes.craft },
-  { value: 'playful', label: t.value.vibes.playful },
-])
-
 const sortOptions = computed<DropdownOption[]>(() => [
   { value: 'best', label: t.value.filters.sortBest },
   { value: 'shortest', label: t.value.filters.sortShortest },
@@ -428,7 +420,8 @@ const hasAnyActiveFilters = computed(() => {
   return (
     currentTldKey !== defaultTldKey ||
     hasAnyRules(rules.value) ||
-    vibe.value !== 'any' ||
+    selectedTones.value.length > 0 ||
+    selectedLanguages.value.length > 0 ||
     availabilityFilter.value !== 'all' ||
     sortBy.value !== 'best'
   )
@@ -454,6 +447,8 @@ function persistWorkspace(): void {
     selectedTlds: selectedTlds.value,
     rules: rules.value,
     vibe: vibe.value,
+    selectedTones: selectedTones.value,
+    selectedLanguages: selectedLanguages.value,
     availabilityFilter: availabilityFilter.value,
     sortBy: sortBy.value,
     themeMode: themeMode.value,
@@ -466,7 +461,8 @@ function confirmResetAllFilters(): void {
   resetConfirmOpen.value = false
   selectedTlds.value = [...DEFAULT_TLDS]
   rules.value = createEmptyRules()
-  vibe.value = 'any'
+  selectedTones.value = []
+  selectedLanguages.value = []
   availabilityFilter.value = 'all'
   sortBy.value = 'best'
   persistWorkspace()
@@ -488,6 +484,8 @@ async function handleSavePreset(name: string, presetRules: PatternRules): Promis
     selectedTlds: [...selectedTlds.value],
     rules: presetRules,
     vibe: vibe.value,
+    selectedTones: [...selectedTones.value],
+    selectedLanguages: [...selectedLanguages.value],
   }
   await savePresetDb(preset)
   savedPresets.value = [preset, ...savedPresets.value]
@@ -502,9 +500,14 @@ function handleLoadPreset(preset: FilterPreset): void {
     excludes: [...preset.rules.excludes],
     positions: preset.rules.positions.map((p) => ({ ...p })),
   }
-  vibe.value = preset.vibe
+  selectedTones.value = preset.selectedTones
+    ? [...preset.selectedTones]
+    : preset.vibe !== 'any'
+      ? [preset.vibe]
+      : []
+  selectedLanguages.value = preset.selectedLanguages ? [...preset.selectedLanguages] : []
   persistWorkspace()
-  void triggerScan()
+  void triggerScan(true)
 }
 
 async function handleDeletePreset(id: string): Promise<void> {
@@ -516,6 +519,7 @@ function stopScan(): void {
   activeAbort?.abort()
   activeAbort = null
   isScanning.value = false
+  isScanningMore.value = false
   showStopButton.value = false
   if (stopBtnTimer) {
     window.clearTimeout(stopBtnTimer)
@@ -527,7 +531,8 @@ function stopScan(): void {
 async function triggerScan(allowEmpty = false): Promise<void> {
   const q = query.value.trim()
   const hasRules = hasAnyRules(rules.value)
-  if (!allowEmpty && !q && !hasRules && vibe.value === 'any') {
+  const hasToneOrLang = selectedTones.value.length > 0 || selectedLanguages.value.length > 0
+  if (!allowEmpty && !q && !hasRules && !hasToneOrLang) {
     stopScan()
     hasSearched.value = false
     results.value = []
@@ -546,7 +551,9 @@ async function triggerScan(allowEmpty = false): Promise<void> {
   activeAbort = controller
   const myGen = ++scanGen
 
+  scanWave.value = 0
   isScanning.value = true
+  isScanningMore.value = false
   hasSearched.value = true
   if (stopBtnTimer) window.clearTimeout(stopBtnTimer)
   stopBtnTimer = window.setTimeout(() => {
@@ -560,8 +567,11 @@ async function triggerScan(allowEmpty = false): Promise<void> {
         query: q,
         tlds: selectedTlds.value,
         vibe: vibe.value,
+        tones: selectedTones.value,
+        languages: selectedLanguages.value,
         rules: rules.value,
-        limit: 22,
+        limit: 24,
+        wave: 0,
       },
       controller.signal,
       {
@@ -589,6 +599,15 @@ async function triggerScan(allowEmpty = false): Promise<void> {
             return p
           })
         },
+        onAppend(more) {
+          if (myGen !== scanGen) return
+          const existing = new Set(results.value.map((r) => r.domain))
+          const fresh = more.filter((m) => !existing.has(m.domain))
+          if (fresh.length > 0) {
+            results.value = [...results.value, ...fresh]
+          }
+          scanWave.value++
+        },
         onUpdate(updated) {
           if (myGen !== scanGen) return
           const idx = results.value.findIndex((r) => r.domain === updated.domain)
@@ -608,6 +627,7 @@ async function triggerScan(allowEmpty = false): Promise<void> {
             r.status === 'checking' ? { ...r, status: 'unknown' } : r,
           )
           isScanning.value = false
+          isScanningMore.value = false
           showStopButton.value = false
           if (stopBtnTimer) {
             window.clearTimeout(stopBtnTimer)
@@ -620,7 +640,74 @@ async function triggerScan(allowEmpty = false): Promise<void> {
   } finally {
     if (myGen === scanGen) {
       isScanning.value = false
+      isScanningMore.value = false
       showStopButton.value = false
+    }
+  }
+}
+
+async function scanMoreIdeas(): Promise<void> {
+  if (isScanning.value) return
+  activeAbort?.abort()
+  const controller = new AbortController()
+  activeAbort = controller
+  const myGen = ++scanGen
+
+  scanWave.value += 1
+  isScanning.value = true
+  isScanningMore.value = true
+  const existingStems = new Set(results.value.map((r) => r.stem))
+
+  try {
+    await runDomainScan(
+      {
+        query: query.value.trim(),
+        tlds: selectedTlds.value,
+        vibe: vibe.value,
+        tones: selectedTones.value,
+        languages: selectedLanguages.value,
+        rules: rules.value,
+        limit: 24,
+        wave: scanWave.value,
+        excludeStems: existingStems,
+      },
+      controller.signal,
+      {
+        onInit() {
+          /* Appending only */
+        },
+        onAppend(more) {
+          if (myGen !== scanGen) return
+          const existing = new Set(results.value.map((r) => r.domain))
+          const fresh = more.filter((m) => !existing.has(m.domain))
+          if (fresh.length > 0) {
+            results.value = [...results.value, ...fresh]
+          }
+        },
+        onUpdate(updated) {
+          if (myGen !== scanGen) return
+          const idx = results.value.findIndex((r) => r.domain === updated.domain)
+          if (idx !== -1) {
+            results.value[idx] = updated
+          } else {
+            results.value.push(updated)
+          }
+        },
+        onComplete() {
+          if (myGen !== scanGen) return
+          results.value = results.value.map((r) =>
+            r.status === 'checking' ? { ...r, status: 'unknown' } : r,
+          )
+          isScanning.value = false
+          isScanningMore.value = false
+          updateWatcher?.notifyIdle()
+        },
+      },
+    )
+  } finally {
+    if (myGen === scanGen) {
+      isScanning.value = false
+      isScanningMore.value = false
     }
   }
 }
@@ -639,7 +726,11 @@ function onSubmitSearch(): void {
 
 function clearSearch(): void {
   query.value = ''
-  if (!hasAnyRules(rules.value)) {
+  if (
+    !hasAnyRules(rules.value) &&
+    selectedTones.value.length === 0 &&
+    selectedLanguages.value.length === 0
+  ) {
     stopScan()
     hasSearched.value = false
     results.value = []
@@ -669,8 +760,13 @@ function onUpdateTlds(next: string[]): void {
   void triggerScan(true)
 }
 
-function onSelectVibe(val: string): void {
-  vibe.value = val as VibeId
+function onUpdateTones(next: StyleTone[]): void {
+  selectedTones.value = next
+  void triggerScan(true)
+}
+
+function onUpdateLanguages(next: string[]): void {
+  selectedLanguages.value = next
   void triggerScan(true)
 }
 
@@ -711,6 +807,8 @@ async function copyShareSearchLink(): Promise<void> {
       query: query.value,
       tlds: selectedTlds.value,
       vibe: vibe.value,
+      tones: selectedTones.value,
+      languages: selectedLanguages.value,
       rules: rules.value,
     },
     location.href,
@@ -814,7 +912,8 @@ watch(
     query,
     selectedTlds,
     rules,
-    vibe,
+    selectedTones,
+    selectedLanguages,
     availabilityFilter,
     sortBy,
     themeMode,
@@ -847,7 +946,8 @@ onMounted(async () => {
   if (ws) {
     selectedTlds.value = ws.selectedTlds
     rules.value = ws.rules
-    vibe.value = ws.vibe
+    selectedTones.value = ws.selectedTones ?? (ws.vibe !== 'any' ? [ws.vibe] : [])
+    selectedLanguages.value = ws.selectedLanguages ?? []
     availabilityFilter.value = ws.availabilityFilter
     sortBy.value = ws.sortBy
     query.value = ws.query
@@ -861,12 +961,20 @@ onMounted(async () => {
   if (fromUrl) {
     if (typeof fromUrl.query === 'string') query.value = fromUrl.query
     if (fromUrl.tlds && fromUrl.tlds.length > 0) selectedTlds.value = fromUrl.tlds
-    if (fromUrl.vibe) vibe.value = fromUrl.vibe
+    if (fromUrl.tones) selectedTones.value = fromUrl.tones
+    else if (fromUrl.vibe && fromUrl.vibe !== 'any') selectedTones.value = [fromUrl.vibe]
+    if (fromUrl.languages) selectedLanguages.value = fromUrl.languages
     if (fromUrl.rules) rules.value = fromUrl.rules
   }
 
   workspaceHydrated = true
-  if (fromUrl || query.value.trim() || hasAnyRules(rules.value) || vibe.value !== 'any') {
+  if (
+    fromUrl ||
+    query.value.trim() ||
+    hasAnyRules(rules.value) ||
+    selectedTones.value.length > 0 ||
+    selectedLanguages.value.length > 0
+  ) {
     void triggerScan(Boolean(fromUrl))
   }
 })
@@ -1159,19 +1267,14 @@ onBeforeUnmount(() => {
             <span class="truncate">{{ t.filters.singleWords }}</span>
           </button>
 
-          <!-- Vibe / Tone Selector -->
-          <DropdownMenu
-            :model-value="vibe"
-            :options="vibeOptions"
-            :label="t.filters.vibe"
-            align="right"
+          <!-- Multi-Select Tone & World Languages Selector -->
+          <ToneLanguageMenu
+            :tones="selectedTones"
+            :languages="selectedLanguages"
             full-width-mobile
-            @update:model-value="onSelectVibe"
-          >
-            <template #icon>
-              <Sparkles class="w-4 h-4 text-[var(--accent-solar)] shrink-0" />
-            </template>
-          </DropdownMenu>
+            @update:tones="onUpdateTones"
+            @update:languages="onUpdateLanguages"
+          />
 
           <!-- Availability Physics Segmented Control (full-width row on mobile, inline on sm+) -->
           <div class="col-span-2 sm:col-span-1 sm:w-auto">
@@ -1326,7 +1429,7 @@ onBeforeUnmount(() => {
 
           <div
             v-else-if="!isScanning"
-            class="p-10 rounded-[20px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-center space-y-2"
+            class="p-10 rounded-[20px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-center space-y-3"
           >
             <p class="text-base font-bold text-[var(--ink-primary)]">
               {{ t.results.noMatchTitle }}
@@ -1334,6 +1437,31 @@ onBeforeUnmount(() => {
             <p class="text-sm text-[var(--ink-secondary)] max-w-md mx-auto">
               {{ t.results.noMatchSubtitle }}
             </p>
+            <button
+              type="button"
+              class="mt-1 h-10 px-4 rounded-full bg-[var(--accent-solar)] hover:bg-[var(--accent-ember)] text-[var(--ink-on-accent)] text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
+              @click="scanMoreIdeas"
+            >
+              <Sparkles class="w-4 h-4" />
+              <span>{{ t.results.scanMore }}</span>
+            </button>
+          </div>
+
+          <!-- Load More Ideas Wave Trigger -->
+          <div v-if="filteredResults.length > 0" class="pt-1 flex justify-center">
+            <button
+              type="button"
+              :disabled="isScanning"
+              class="h-10.5 px-5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent-solar)]/55 hover:bg-[var(--bg-hover)] disabled:opacity-60 text-sm font-semibold text-[var(--ink-primary)] inline-flex items-center gap-2 transition-colors cursor-pointer"
+              @click="scanMoreIdeas"
+            >
+              <RefreshCw
+                v-if="isScanningMore"
+                class="w-3.5 h-3.5 text-[var(--accent-solar)] animate-spin"
+              />
+              <Sparkles v-else class="w-3.5 h-3.5 text-[var(--accent-solar)]" />
+              <span>{{ isScanningMore ? t.results.scanningMore : t.results.scanMore }}</span>
+            </button>
           </div>
         </section>
       </div>
@@ -1375,7 +1503,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="p-5 rounded-[18px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-solar)]/45 transition-colors text-left space-y-2 cursor-pointer"
-          @click="onSelectVibe('solar')"
+          @click="onUpdateTones(['solar'])"
         >
           <p class="font-mono text-xs text-[var(--accent-solar)] uppercase tracking-wider">
             03 · {{ t.filters.vibe }}

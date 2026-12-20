@@ -1,24 +1,22 @@
 import { createEmptyRules, type PatternRules } from '../engine/patterns'
-import type { VibeId } from '../engine/suggest'
+import type { StyleTone, VibeId } from '../engine/suggest'
 
 export interface SharedSearchState {
   query: string
   tlds: string[]
   vibe: VibeId
+  tones?: StyleTone[]
+  languages?: string[]
   rules: PatternRules
 }
 
-const VALID_VIBES = new Set<VibeId>([
-  'any',
+const VALID_STYLE_TONES = new Set<StyleTone>([
   'solar',
   'minimal',
   'tech',
   'nature',
   'craft',
   'playful',
-  'japanese',
-  'dutch',
-  'blend',
 ])
 
 export function buildShareUrl(state: SharedSearchState, baseHref: string): string {
@@ -26,7 +24,14 @@ export function buildShareUrl(state: SharedSearchState, baseHref: string): strin
   url.search = ''
   if (state.query.trim()) url.searchParams.set('q', state.query.trim())
   if (state.tlds.length > 0) url.searchParams.set('tlds', state.tlds.join(','))
-  if (state.vibe !== 'any') url.searchParams.set('vibe', state.vibe)
+  if (state.tones && state.tones.length > 0) {
+    url.searchParams.set('tones', state.tones.join(','))
+  } else if (state.vibe !== 'any') {
+    url.searchParams.set('vibe', state.vibe)
+  }
+  if (state.languages && state.languages.length > 0) {
+    url.searchParams.set('langs', state.languages.join(','))
+  }
   const r = state.rules
   if (r.contains.length > 0) url.searchParams.set('has', r.contains.join(','))
   if (r.excludes.length > 0) url.searchParams.set('no', r.excludes.join(','))
@@ -54,6 +59,8 @@ export function parseShareUrl(href: string): Partial<SharedSearchState> | null {
       'q',
       'tlds',
       'vibe',
+      'tones',
+      'langs',
       'has',
       'no',
       'sw',
@@ -99,7 +106,30 @@ export function parseShareUrl(href: string): Partial<SharedSearchState> | null {
         .filter((x) => x.index !== 0 && x.value.length > 0)
     }
 
-    const rawVibe = (p.get('vibe') ?? 'any') as VibeId
+    const rawVibe = p.get('vibe') ?? ''
+    let tones: StyleTone[] = p.get('tones')
+      ? p
+          .get('tones')!
+          .split(',')
+          .map((x) => x.trim().toLowerCase())
+          .filter((x): x is StyleTone => VALID_STYLE_TONES.has(x as StyleTone))
+      : []
+    let languages: string[] = p.get('langs')
+      ? p
+          .get('langs')!
+          .split(',')
+          .map((x) => x.trim().toLowerCase())
+          .filter(Boolean)
+      : []
+    if (tones.length === 0 && VALID_STYLE_TONES.has(rawVibe as StyleTone)) {
+      tones = [rawVibe as StyleTone]
+    }
+    if (languages.length === 0) {
+      if (rawVibe === 'japanese') languages = ['ja']
+      else if (rawVibe === 'dutch') languages = ['nl']
+      else if (rawVibe === 'blend') languages = ['en', 'nl', 'ja']
+    }
+
     const tlds = p.get('tlds')
       ? p
           .get('tlds')!
@@ -111,7 +141,9 @@ export function parseShareUrl(href: string): Partial<SharedSearchState> | null {
     return {
       query: p.get('q') ?? '',
       tlds,
-      vibe: VALID_VIBES.has(rawVibe) ? rawVibe : 'any',
+      vibe: tones[0] ?? 'any',
+      tones,
+      languages,
       rules,
     }
   } catch {

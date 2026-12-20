@@ -1,6 +1,6 @@
 import { createEmptyRules, type PatternRules } from '../engine/patterns'
 import type { DomainResult } from '../engine/scanner'
-import type { VibeId } from '../engine/suggest'
+import type { StyleTone, VibeId } from '../engine/suggest'
 import { DEFAULT_TLDS } from '../engine/tlds'
 
 const DB_NAME = 'solis-domain-db'
@@ -13,6 +13,8 @@ export interface WorkspaceState {
   selectedTlds: string[]
   rules: PatternRules
   vibe: VibeId
+  selectedTones?: StyleTone[]
+  selectedLanguages?: string[]
   availabilityFilter: 'all' | 'available' | 'taken'
   sortBy: 'best' | 'shortest' | 'price'
   themeMode?: 'auto' | 'light' | 'dark'
@@ -27,6 +29,8 @@ export interface FilterPreset {
   selectedTlds: string[]
   rules: PatternRules
   vibe: VibeId
+  selectedTones?: StyleTone[]
+  selectedLanguages?: string[]
 }
 
 let dbPromise: Promise<IDBDatabase | null> | null = null
@@ -100,9 +104,35 @@ async function kvSet<T>(key: string, value: T): Promise<void> {
   }
 }
 
+const VALID_STYLE_TONES = new Set<StyleTone>([
+  'solar',
+  'minimal',
+  'tech',
+  'nature',
+  'craft',
+  'playful',
+])
+
 export async function loadWorkspaceState(): Promise<WorkspaceState | null> {
-  const raw = await kvGet<Partial<WorkspaceState>>('workspace')
+  const raw = await kvGet<Partial<WorkspaceState> & { vibe?: string }>('workspace')
   if (!raw) return null
+  // Migrate any legacy static vibe values cleanly into selectedLanguages / selectedTones
+  let selectedTones: StyleTone[] = Array.isArray(raw.selectedTones)
+    ? raw.selectedTones.filter((t): t is StyleTone => VALID_STYLE_TONES.has(t as StyleTone))
+    : []
+  let selectedLanguages: string[] = Array.isArray(raw.selectedLanguages)
+    ? raw.selectedLanguages.filter((c): c is string => typeof c === 'string' && c.length > 0)
+    : []
+  if (selectedTones.length === 0 && selectedLanguages.length === 0 && raw.vibe) {
+    const legacyVibe = String(raw.vibe)
+    if (legacyVibe === 'japanese') selectedLanguages = ['ja']
+    else if (legacyVibe === 'dutch') selectedLanguages = ['nl']
+    else if (legacyVibe === 'blend') selectedLanguages = ['en', 'nl', 'ja']
+    else if (VALID_STYLE_TONES.has(legacyVibe as StyleTone)) {
+      selectedTones = [legacyVibe as StyleTone]
+    }
+  }
+  const cleanVibe: VibeId = selectedTones[0] ?? 'any'
   return {
     query: typeof raw.query === 'string' ? raw.query : '',
     selectedTlds:
@@ -110,7 +140,9 @@ export async function loadWorkspaceState(): Promise<WorkspaceState | null> {
         ? raw.selectedTlds
         : [...DEFAULT_TLDS],
     rules: raw.rules ? { ...createEmptyRules(), ...raw.rules } : createEmptyRules(),
-    vibe: raw.vibe ?? 'any',
+    vibe: cleanVibe,
+    selectedTones,
+    selectedLanguages,
     availabilityFilter:
       raw.availabilityFilter === 'available' || raw.availabilityFilter === 'taken'
         ? raw.availabilityFilter

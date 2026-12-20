@@ -16,6 +16,7 @@ import { enUS } from '../src/i18n/en'
 import { ja } from '../src/i18n/ja'
 import { nl } from '../src/i18n/nl'
 import { convertFromUsd, formatPrice } from '../src/lib/currency'
+import { WORLD_LANGUAGES } from '../src/lib/languages'
 import { buildShareUrl, parseShareUrl } from '../src/lib/shareUrl'
 import { extractBuildHash } from '../src/lib/version'
 
@@ -102,24 +103,38 @@ describe('Candidate suggestion & brandability scoring', () => {
     expect(strong.score).toBeGreaterThan(weak.score)
   })
 
-  it('supports Japanese & Dutch word vibes, real-words-only mode, and Brand DNA matching', () => {
+  it('supports all world languages multiselect, real-words-only mode, Brand DNA, and multi-wave .com synthesis', () => {
+    expect(WORLD_LANGUAGES.length).toBeGreaterThanOrEqual(60)
+    const codes = new Set(WORLD_LANGUAGES.map((l) => l.code))
+    expect(codes.size).toBe(WORLD_LANGUAGES.length)
+
     const jpReal = generateCandidates(
       '',
-      'japanese',
+      'any',
       { ...createEmptyRules(), realWordsOnly: true },
       12,
+      { languages: ['ja'] },
     )
     expect(jpReal.length).toBeGreaterThan(0)
     expect(jpReal.every((c) => c.isRealWord)).toBe(true)
 
-    const nlReal = generateCandidates(
-      '',
-      'dutch',
-      { ...createEmptyRules(), realWordsOnly: true },
-      12,
-    )
-    expect(nlReal.length).toBeGreaterThan(0)
-    expect(nlReal.every((c) => c.isRealWord)).toBe(true)
+    const multiLang = generateCandidates('', 'any', createEmptyRules(), 20, {
+      languages: ['nl', 'is', 'ko'],
+      tones: ['minimal', 'solar'],
+      preferComAvailable: true,
+      wave: 0,
+    })
+    expect(multiLang.length).toBeGreaterThanOrEqual(16)
+
+    const wave1 = generateCandidates('', 'any', createEmptyRules(), 20, {
+      languages: ['nl', 'is', 'ko'],
+      tones: ['minimal', 'solar'],
+      preferComAvailable: true,
+      wave: 1,
+      excludeStems: new Set(multiLang.map((c) => c.stem)),
+    })
+    expect(wave1.length).toBeGreaterThanOrEqual(16)
+    expect(wave1.every((c) => !multiLang.some((m) => m.stem === c.stem))).toBe(true)
 
     expect(dnaSimilarity('solis', 'lumen')).toBeGreaterThan(dnaSimilarity('solis', 'xkcd'))
     const dnaCands = generateCandidates(
@@ -169,7 +184,9 @@ describe('Native localization parity & PWA version hash', () => {
       {
         query: 'solis',
         tlds: ['com', 'dev', 'nl'],
-        vibe: 'japanese',
+        vibe: 'solar',
+        tones: ['solar', 'minimal'],
+        languages: ['ja', 'nl', 'is'],
         rules: {
           ...createEmptyRules(),
           startsWith: 's',
@@ -184,7 +201,8 @@ describe('Native localization parity & PWA version hash', () => {
     const parsed = parseShareUrl(url)
     expect(parsed?.query).toBe('solis')
     expect(parsed?.tlds).toEqual(['com', 'dev', 'nl'])
-    expect(parsed?.vibe).toBe('japanese')
+    expect(parsed?.tones).toEqual(['solar', 'minimal'])
+    expect(parsed?.languages).toEqual(['ja', 'nl', 'is'])
     expect(parsed?.rules?.realWordsOnly).toBe(true)
     expect(parsed?.rules?.dnaMatch).toBe(true)
     expect(parsed?.rules?.positions[0]?.value).toBe('s')

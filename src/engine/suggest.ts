@@ -1,24 +1,10 @@
-import {
-  hasAnyRules,
-  isPronounceable,
-  isVowel,
-  matchesRules,
-  sanitizeStem,
-  type PatternRules,
-} from './patterns'
+import { isPronounceable, isVowel, matchesRules, sanitizeStem, type PatternRules } from './patterns'
 import { getTldInfo } from './tlds'
+import { getLanguageProfile, WORLD_LANGUAGES, type LanguageProfile } from '../lib/languages'
 
-export type VibeId =
-  | 'any'
-  | 'solar'
-  | 'minimal'
-  | 'tech'
-  | 'nature'
-  | 'craft'
-  | 'playful'
-  | 'japanese'
-  | 'dutch'
-  | 'blend'
+export type StyleTone = 'solar' | 'minimal' | 'tech' | 'nature' | 'craft' | 'playful'
+
+export type VibeId = 'any' | StyleTone
 
 export type ReasonCode =
   | 'ultra_short'
@@ -38,14 +24,22 @@ export interface Candidate {
   isRealWord: boolean
   isExact: boolean
   relation: 'exact' | 'tone' | 'visual' | 'hack' | 'pattern' | 'dna'
-  vibe: Exclude<VibeId, 'any'>
+  vibe: StyleTone
   dnaScore?: number
   matchHint?: string
 }
 
+export interface GenerateOptions {
+  tones?: StyleTone[]
+  languages?: string[]
+  wave?: number
+  excludeStems?: Set<string>
+  preferComAvailable?: boolean
+}
+
 interface LexiconEntry {
   word: string
-  vibe: Exclude<VibeId, 'any'>
+  vibe: StyleTone
   isRealWord: boolean
 }
 
@@ -87,8 +81,25 @@ const LEXICON: LexiconEntry[] = [
     'alder',
     'helios',
     'calor',
+    'sunward',
+    'burnish',
+    'glimmer',
+    'incandescent',
+    'aureole',
+    'daybreak',
+    'sunbeam',
   ].map((word) => ({ word, vibe: 'solar' as const, isRealWord: true })),
-  ...['solara', 'aurelia', 'solen', 'soris', 'halio'].map((word) => ({
+  ...[
+    'solara',
+    'aurelia',
+    'solen',
+    'soris',
+    'halio',
+    'solvaris',
+    'lumetra',
+    'heliora',
+    'calorix',
+  ].map((word) => ({
     word,
     vibe: 'solar' as const,
     isRealWord: false,
@@ -125,8 +136,24 @@ const LEXICON: LexiconEntry[] = [
     'norm',
     'alto',
     'coda',
+    'quietude',
+    'paring',
+    'pellucid',
+    'limpid',
+    'uncluttered',
   ].map((word) => ({ word, vibe: 'minimal' as const, isRealWord: true })),
-  ...['luma', 'kora', 'vera', 'modo', 'noma', 'fino'].map((word) => ({
+  ...[
+    'luma',
+    'kora',
+    'vera',
+    'modo',
+    'noma',
+    'fino',
+    'clarevo',
+    'monetra',
+    'verluma',
+    'lineva',
+  ].map((word) => ({
     word,
     vibe: 'minimal' as const,
     isRealWord: false,
@@ -166,8 +193,24 @@ const LEXICON: LexiconEntry[] = [
     'axion',
     'polaris',
     'velox',
+    'parallax',
+    'perihelion',
+    'tachyon',
+    'isobar',
+    'fulcrum',
   ].map((word) => ({ word, vibe: 'tech' as const, isRealWord: true })),
-  ...['kinetix', 'lumix', 'vexo', 'ryze', 'kairo', 'novum', 'trion'].map((word) => ({
+  ...[
+    'kinetix',
+    'lumix',
+    'vexo',
+    'ryze',
+    'kairo',
+    'novum',
+    'trion',
+    'veloria',
+    'kestrix',
+    'vectra',
+  ].map((word) => ({
     word,
     vibe: 'tech' as const,
     isRealWord: false,
@@ -204,7 +247,17 @@ const LEXICON: LexiconEntry[] = [
     'heath',
     'shore',
     'rivulet',
+    'bramble',
+    'thistle',
+    'estuary',
+    'headland',
+    'windward',
   ].map((word) => ({ word, vibe: 'nature' as const, isRealWord: true })),
+  ...['sylvara', 'verdela', 'brivella', 'fjordis', 'cedaria', 'thistla'].map((word) => ({
+    word,
+    vibe: 'nature' as const,
+    isRealWord: false,
+  })),
   // Craft & Studio
   ...[
     'atelier',
@@ -237,7 +290,17 @@ const LEXICON: LexiconEntry[] = [
     'emblem',
     'crest',
     'imprint',
+    'chamfer',
+    'dovetail',
+    'kerning',
+    'letterpress',
+    'burnisher',
   ].map((word) => ({ word, vibe: 'craft' as const, isRealWord: true })),
+  ...['ateliara', 'velluma', 'patinex', 'forgelia', 'kestrelia', 'plinthia'].map((word) => ({
+    word,
+    vibe: 'craft' as const,
+    isRealWord: false,
+  })),
   // Playful & Bright
   ...[
     'pogo',
@@ -269,125 +332,28 @@ const LEXICON: LexiconEntry[] = [
     'sunny',
     'chirp',
     'zippy',
+    'whimsy',
+    'banter',
+    'jubilant',
+    'frolic',
   ].map((word) => ({ word, vibe: 'playful' as const, isRealWord: true })),
-  // Japanese Romaji (authentic real Japanese words)
-  ...[
-    'kanso',
-    'sora',
-    'hikari',
-    'kumo',
-    'kaze',
-    'mori',
-    'hoshi',
-    'akari',
-    'yume',
-    'haru',
-    'tsuki',
-    'nami',
-    'kaede',
-    'mirai',
-    'kibo',
-    'taki',
-    'enishi',
-    'shizuku',
-    'komorebi',
-    'nori',
-    'wabi',
-    'sabi',
-    'yori',
-    'suki',
-    'kai',
-    'ren',
-    'aoi',
-    'hinata',
-    'kohaku',
-    'asahi',
-    'kokoro',
-    'sakura',
-    'hotaru',
-    'suisei',
-    'nagisa',
-    'minato',
-    'tomo',
-    'kuro',
-    'shiro',
-    'michi',
-  ].map((word) => ({ word, vibe: 'japanese' as const, isRealWord: true })),
-  // Dutch Words (authentic real Dutch words)
-  ...[
-    'licht',
-    'zon',
-    'gloed',
-    'vonk',
-    'helder',
-    'puur',
-    'rust',
-    'wind',
-    'golf',
-    'duin',
-    'veld',
-    'bron',
-    'kern',
-    'vlucht',
-    'glans',
-    'spoor',
-    'klank',
-    'beeld',
-    'vorm',
-    'stijl',
-    'kracht',
-    'bloei',
-    'zomer',
-    'kust',
-    'haven',
-    'kader',
-    'lijn',
-    'werk',
-    'ster',
-    'droom',
-    'straal',
-    'bries',
-    'vlam',
-    'wolk',
-    'rivier',
-    'scherm',
-    'punt',
-    'knoop',
-    'kompas',
-    'noord',
-  ].map((word) => ({ word, vibe: 'dutch' as const, isRealWord: true })),
-  // Cross-language Combined Fusions (EN + NL + JA)
-  ...[
-    'solisora',
-    'lumikaze',
-    'zonlumen',
-    'kansoflux',
-    'glansnova',
-    'miraveld',
-    'hikariloom',
-    'vonkora',
-    'soralicht',
-    'heldersol',
-    'akarinova',
-    'duinprism',
-    'moriwave',
-    'gloedlab',
-    'kibocraft',
-    'harupulse',
-    'sterlumen',
-    'namiforge',
-    'bloeisora',
-    'bronvelox',
-    'tsukiforma',
-    'kustaura',
-    'yumespark',
-    'spoorai',
-  ].map((word) => ({ word, vibe: 'blend' as const, isRealWord: false })),
+  ...['zestora', 'brioza', 'mirthia', 'whimora', 'zinglo', 'pippio'].map((word) => ({
+    word,
+    vibe: 'playful' as const,
+    isRealWord: false,
+  })),
 ]
 
-const REAL_WORD_SET = new Set(LEXICON.filter((e) => e.isRealWord).map((e) => e.word))
+const ALL_LANGUAGE_ROOTS = new Set<string>(
+  WORLD_LANGUAGES.flatMap((lang) => lang.roots.map((r) => sanitizeStem(r)).filter(Boolean)),
+)
 
-const VIBE_KEYWORDS: Record<Exclude<VibeId, 'any'>, string[]> = {
+const REAL_WORD_SET = new Set<string>([
+  ...LEXICON.filter((e) => e.isRealWord).map((e) => e.word),
+  ...ALL_LANGUAGE_ROOTS,
+])
+
+const VIBE_KEYWORDS: Record<StyleTone, string[]> = {
   solar: [
     'sun',
     'sol',
@@ -472,40 +438,56 @@ const VIBE_KEYWORDS: Record<Exclude<VibeId, 'any'>, string[]> = {
     'cool',
     'vibe',
   ],
-  japanese: [
-    'kanso',
-    'sora',
-    'mori',
-    'kaze',
-    'hikari',
-    'yume',
-    'jp',
-    'japan',
-    'tokyo',
-    'zen',
-    'mira',
-    'nami',
-  ],
-  dutch: [
-    'licht',
-    'zon',
-    'gloed',
-    'vonk',
-    'puur',
-    'nl',
-    'dutch',
-    'helder',
-    'glans',
-    'vorm',
-    'rust',
-    'duin',
-  ],
-  blend: ['fusion', 'mix', 'blend', 'hybrid', 'cross', 'global', 'multi'],
 }
 
 const SOFT_SUFFIXES = ['a', 'o', 'i', 'is', 'ia', 'en', 'ly', 'fy', 'io', 'er', 'on', 'ix']
-const COMPOUND_PREFIXES = ['get', 'use', 'try', 'go', 'hey', 'my', 'with']
-const COMPOUND_SUFFIXES = ['hq', 'lab', 'labs', 'app', 'hub', 'kit', 'base', 'flow', 'works']
+const BRANDABLE_ENDINGS = [
+  'aris',
+  'etra',
+  'oria',
+  'elio',
+  'ova',
+  'ara',
+  'ino',
+  'ura',
+  'ixo',
+  'evo',
+  'alo',
+  'umi',
+  'eko',
+  'lyn',
+  'iva',
+  'ano',
+  'ora',
+  'exa',
+  'osa',
+  'ena',
+  'ira',
+  'ulo',
+  'axi',
+  'oni',
+]
+const COMPOUND_PREFIXES = ['get', 'use', 'try', 'go', 'hey', 'my', 'with', 'open', 'pure']
+const COMPOUND_SUFFIXES = [
+  'hq',
+  'lab',
+  'labs',
+  'app',
+  'hub',
+  'kit',
+  'base',
+  'flow',
+  'works',
+  'grid',
+  'craft',
+  'forge',
+  'loom',
+  'pulse',
+  'dock',
+  'mint',
+  'field',
+  'path',
+]
 
 const SOFT_CONSONANTS = new Set(['s', 'l', 'm', 'n', 'r', 'v', 'h', 'w', 'f', 'z'])
 
@@ -532,11 +514,7 @@ function softRatio(word: string): number {
 }
 
 /**
- * Computes Brand DNA similarity (0–100) between a seed query and a candidate stem:
- * - Syllable / CV skeleton rhythm
- * - Character length silhouette
- * - Soft vs crisp consonant texture
- * - Vowel & ending resonance
+ * Computes Brand DNA similarity (0–100) between a seed query and a candidate stem.
  */
 export function dnaSimilarity(seed: string, cand: string): number {
   const a = sanitizeStem(seed)
@@ -545,11 +523,9 @@ export function dnaSimilarity(seed: string, cand: string): number {
 
   let score = 0
 
-  // 1. Length silhouette closeness (up to 25 pts)
   const lenDiff = Math.abs(a.length - b.length)
   score += Math.max(0, 25 - lenDiff * 7)
 
-  // 2. Vowel-Consonant cadence match (up to 30 pts)
   const skA = cvSkeleton(a)
   const skB = cvSkeleton(b)
   const maxLen = Math.max(skA.length, skB.length, 1)
@@ -559,11 +535,9 @@ export function dnaSimilarity(seed: string, cand: string): number {
   }
   score += Math.round((matches / maxLen) * 30)
 
-  // 3. Phonetic texture (soft sibilant/liquid vs crisp plosive) (up to 20 pts)
   const texDiff = Math.abs(softRatio(a) - softRatio(b))
   score += Math.round((1 - texDiff) * 20)
 
-  // 4. Shared letters / vowel harmony / opening-closing resonance (up to 25 pts)
   const setA = new Set(a)
   let shared = 0
   for (const ch of new Set(b)) {
@@ -576,15 +550,12 @@ export function dnaSimilarity(seed: string, cand: string): number {
   return Math.min(99, score)
 }
 
-export function inferVibe(query: string): Exclude<VibeId, 'any'> {
+export function inferVibe(query: string): StyleTone {
   const q = query.trim().toLowerCase()
   if (!q) return 'solar'
   const direct = LEXICON.find((e) => e.word === q)
   if (direct) return direct.vibe
-  for (const [vibe, keys] of Object.entries(VIBE_KEYWORDS) as [
-    Exclude<VibeId, 'any'>,
-    string[],
-  ][]) {
+  for (const [vibe, keys] of Object.entries(VIBE_KEYWORDS) as [StyleTone, string[]][]) {
     if (keys.some((k) => q.includes(k))) return vibe
   }
   return 'solar'
@@ -629,116 +600,25 @@ function visualTwins(base: string): string[] {
   return out
 }
 
-function synthesizeFromRules(
+function rotateArray<T>(arr: readonly T[], offset: number): T[] {
+  if (arr.length <= 1) return [...arr]
+  const k = ((offset % arr.length) + arr.length) % arr.length
+  return [...arr.slice(k), ...arr.slice(0, k)]
+}
+
+/**
+ * Generates sleek, pronounceable 6–10 char coined single-word brandables
+ * from language roots & phonotactics with high real-world .com availability.
+ */
+function synthesizeBrandables(
   rules: PatternRules,
   needed: number,
-  vibe: Exclude<VibeId, 'any'> = 'solar',
+  profiles: LanguageProfile[],
+  seedRoots: string[],
+  wave: number,
+  excludeStems?: Set<string>,
 ): string[] {
   if (needed <= 0) return []
-  const onsets =
-    vibe === 'japanese'
-      ? [
-          'ka',
-          'ki',
-          'ku',
-          'ko',
-          'sa',
-          'shi',
-          'su',
-          'so',
-          'ta',
-          'to',
-          'na',
-          'no',
-          'ha',
-          'hi',
-          'ma',
-          'mi',
-          'mo',
-          'yu',
-          'yo',
-          'ra',
-          'ri',
-          'ru',
-          'wa',
-        ]
-      : vibe === 'dutch'
-        ? [
-            'zon',
-            'licht',
-            'gl',
-            'vl',
-            'kr',
-            'st',
-            'br',
-            'dr',
-            'sp',
-            'kl',
-            'bl',
-            'vr',
-            'w',
-            'z',
-            'k',
-            'l',
-            'v',
-            'h',
-            'n',
-          ]
-        : [
-            's',
-            'l',
-            'm',
-            'n',
-            'r',
-            'v',
-            'k',
-            't',
-            'c',
-            'f',
-            'h',
-            'p',
-            'b',
-            'd',
-            'z',
-            'sol',
-            'lum',
-            'vel',
-            'nor',
-            'aur',
-            'kor',
-            'mir',
-          ]
-  const middles =
-    vibe === 'japanese'
-      ? [
-          'ra',
-          'ri',
-          'ru',
-          'ka',
-          'ki',
-          'ko',
-          'mi',
-          'mo',
-          'na',
-          'no',
-          'sa',
-          'so',
-          'ta',
-          'to',
-          'ya',
-          'yo',
-          'wa',
-        ]
-      : vibe === 'dutch'
-        ? ['oe', 'ie', 'ui', 'aa', 'ee', 'oo', 'a', 'e', 'i', 'o', 'u', 'el', 'er', 'en', 'or']
-        : ['a', 'e', 'i', 'o', 'u', 'ar', 'el', 'or', 'an', 'in', 'ol', 'ra', 'la', 'ri', 'lo']
-  const codas =
-    vibe === 'japanese'
-      ? ['', 'n', 'i', 'o', 'a', 'u', 'ka', 'ra', 'mi', 'ko', 'to', 'no']
-      : vibe === 'dutch'
-        ? ['', 'd', 't', 'n', 'r', 's', 'k', 'l', 'en', 'er', 'ing', 'st']
-        : ['', 'a', 'o', 'i', 'n', 's', 'r', 'l', 'x', 'is', 'en', 'ia', 'ly', 'io']
-
   const prefix = rules.startsWith.trim().toLowerCase()
   const suffix = rules.endsWith.trim().toLowerCase()
   const contains =
@@ -747,32 +627,91 @@ function synthesizeFromRules(
       ?.trim()
       .toLowerCase() ?? ''
 
-  const starts = prefix ? [prefix] : onsets
-  const ends = suffix ? [suffix] : codas
   const found: string[] = []
-  const seen = new Set<string>()
+  const seen = new Set<string>(excludeStems)
 
-  const tryWord = (w: string) => {
-    if (found.length >= needed || seen.has(w)) return
+  const tryWord = (raw: string) => {
+    if (found.length >= needed) return
+    const w = sanitizeStem(raw)
+    if (!w || w.length < 5 || w.length > 13 || seen.has(w)) return
+    // Avoid awkward triple letters or double identical halves
+    if (/(.)\1\1/.test(w)) return
     if (matchesRules(w, rules, true) && isPronounceable(w)) {
       seen.add(w)
       found.push(w)
     }
   }
 
-  for (const a of starts) {
-    for (const b of middles) {
-      for (const c of ends) {
+  // Strategy 1: Root-based sleek coined single words (e.g. solvaris, lumetra, akarixo, nordelo)
+  const rotRoots = rotateArray(seedRoots, wave * 7)
+  const rotEndings = rotateArray(BRANDABLE_ENDINGS, wave * 5)
+  for (let i = 0; i < rotRoots.length && found.length < needed; i++) {
+    const root = sanitizeStem(rotRoots[i])
+    if (root.length < 3) continue
+    const base = trimTrailingVowel(root.slice(0, Math.min(root.length, 6)))
+    for (let j = 0; j < rotEndings.length && found.length < needed; j++) {
+      const end = rotEndings[(i + j + wave) % rotEndings.length]
+      if (prefix && !base.startsWith(prefix)) {
+        tryWord(prefix + base.slice(0, 3) + end)
+      } else if (suffix && !end.endsWith(suffix)) {
+        tryWord(base + end.slice(0, 2) + suffix)
+      } else {
+        tryWord(base + end)
+      }
+      if (contains) {
+        tryWord(base.slice(0, 3) + contains + end.slice(0, 3))
+      }
+    }
+  }
+
+  // Strategy 2: Cross-language & multi-profile portmanteau fusions (when 2+ profiles active or wave > 0)
+  if (profiles.length >= 2 && found.length < needed) {
+    const pA = profiles[wave % profiles.length]
+    const pB = profiles[(wave + 1) % profiles.length]
+    const rootsA = rotateArray(pA.roots, wave * 3)
+    const rootsB = rotateArray(pB.roots, wave * 5)
+    for (let i = 0; i < Math.min(rootsA.length, 14) && found.length < needed; i++) {
+      const a = sanitizeStem(rootsA[i])
+      if (a.length < 3) continue
+      const left = trimTrailingVowel(a.slice(0, Math.min(4, a.length)))
+      for (let j = 0; j < Math.min(rootsB.length, 10) && found.length < needed; j++) {
+        const b = sanitizeStem(rootsB[(i + j + wave) % rootsB.length])
+        if (b.length < 3) continue
+        const right = b.slice(Math.max(0, b.length - 4))
+        tryWord(left + right)
+      }
+    }
+  }
+
+  // Strategy 3: Authentic 3-part phonotactic syllable synthesis from active language profiles
+  const mergedOnsets = rotateArray(Array.from(new Set(profiles.flatMap((p) => p.onsets))), wave * 5)
+  const mergedNuclei = rotateArray(Array.from(new Set(profiles.flatMap((p) => p.nuclei))), wave * 3)
+  const mergedCodas = rotateArray(Array.from(new Set(profiles.flatMap((p) => p.codas))), wave * 7)
+
+  const starts = prefix ? [prefix] : mergedOnsets
+  const ends = suffix ? [suffix] : mergedCodas
+
+  for (let aIdx = 0; aIdx < starts.length && found.length < needed; aIdx++) {
+    const a = starts[aIdx]
+    for (let bIdx = 0; bIdx < Math.min(mergedNuclei.length, 10) && found.length < needed; bIdx++) {
+      const b = mergedNuclei[(aIdx + bIdx + wave) % mergedNuclei.length]
+      const midCons = mergedOnsets[(aIdx * 3 + bIdx + wave + 2) % mergedOnsets.length]
+      for (let cIdx = 0; cIdx < Math.min(ends.length, 8) && found.length < needed; cIdx++) {
+        const c = ends[(aIdx + bIdx * 2 + cIdx + wave) % ends.length]
         if (contains) {
           tryWord(a + contains + c)
           tryWord(a + b + contains + c)
           tryWord(contains + b + c)
         }
+        // Favor 6-9 char 3-syllable brandables on waves >= 1 for much higher .com availability
+        if (wave >= 1) {
+          tryWord(a + b + midCons + c)
+        }
         tryWord(a + b + c)
-        if (found.length >= needed) return found.sort()
       }
     }
   }
+
   return found
 }
 
@@ -810,7 +749,7 @@ const HACK_TLDS = [
 
 /**
  * Detects clever domain hacks where a query word naturally ends with a real TLD
- * (e.g. "studio" -> "stud.io", "kanso" -> "kan.so", "marco" -> "mar.co", "delish" -> "deli.sh").
+ * (e.g. "studio" -> "stud.io", "kanso" -> "kan.so", "marco" -> "mar.co").
  */
 export function findDomainHacks(query: string): DomainHack[] {
   const stem = sanitizeStem(query)
@@ -835,9 +774,34 @@ export function generateCandidates(
   vibe: VibeId,
   rules: PatternRules,
   limit = 26,
+  options: GenerateOptions = {},
 ): Candidate[] {
-  const seen = new Set<string>()
+  const wave = options.wave ?? 0
+  const excludeStems = options.excludeStems
+  const preferComAvailable = options.preferComAvailable ?? false
+  const seen = new Set<string>(excludeStems)
   const out: Candidate[] = []
+
+  const activeTones: StyleTone[] =
+    options.tones && options.tones.length > 0 ? options.tones : vibe !== 'any' ? [vibe] : []
+
+  const activeLanguageCodes = (options.languages ?? []).filter((code) =>
+    Boolean(getLanguageProfile(code)),
+  )
+  const activeLanguageProfiles: LanguageProfile[] =
+    activeLanguageCodes.length > 0
+      ? activeLanguageCodes
+          .map((code) => getLanguageProfile(code))
+          .filter((p): p is LanguageProfile => Boolean(p))
+      : [
+          // When Auto (no specific languages selected), rotate across balanced modern profiles
+          WORLD_LANGUAGES[0], // en
+          WORLD_LANGUAGES[15], // el
+          WORLD_LANGUAGES[16], // la
+          WORLD_LANGUAGES[10], // sv
+          WORLD_LANGUAGES[2], // ja
+          WORLD_LANGUAGES[3], // fr
+        ]
 
   const add = (cand: Candidate) => {
     if (out.length >= limit) return
@@ -851,30 +815,37 @@ export function generateCandidates(
 
   const rawTokens = splitBulkInput(query)
   const primarySeed = rawTokens.length === 1 ? sanitizeStem(rawTokens[0]) : ''
-  const resolvedVibe: Exclude<VibeId, 'any'> =
-    vibe !== 'any' ? vibe : primarySeed ? inferVibe(primarySeed) : 'solar'
+  const resolvedVibe: StyleTone = activeTones[0] ?? (primarySeed ? inferVibe(primarySeed) : 'solar')
 
-  // 1. Exact query or bulk tokens
-  for (const tok of rawTokens) {
-    const stem = sanitizeStem(tok)
-    if (!stem) continue
-    const isSingleWord = !stem.includes('-') && !tok.includes(' ')
-    add({
-      stem,
-      isSingleWord,
-      isRealWord: REAL_WORD_SET.has(stem) || isSingleWord,
-      isExact: true,
-      relation: 'exact',
-      vibe: resolvedVibe,
-    })
+  // 1. Exact query or bulk tokens (Wave 0 only)
+  if (wave === 0) {
+    for (const tok of rawTokens) {
+      const stem = sanitizeStem(tok)
+      if (!stem) continue
+      const isSingleWord = !stem.includes('-') && !tok.includes(' ')
+      add({
+        stem,
+        isSingleWord,
+        isRealWord: REAL_WORD_SET.has(stem) || isSingleWord,
+        isExact: true,
+        relation: 'exact',
+        vibe: resolvedVibe,
+      })
+    }
   }
 
-  // 2. If DNA Match is active with a seed query, rank the entire real/brandable lexicon by Brand DNA similarity!
-  if (primarySeed && rules.dnaMatch) {
-    const dnaRanked = LEXICON.filter((e) => !rules.realWordsOnly || e.isRealWord)
+  // 2. If DNA Match is active with a seed query, rank lexicon + selected language roots by DNA
+  if (primarySeed && rules.dnaMatch && wave === 0) {
+    const pool = [
+      ...LEXICON.filter((e) => !rules.realWordsOnly || e.isRealWord),
+      ...activeLanguageProfiles.flatMap((p) =>
+        p.roots.map((word) => ({ word: sanitizeStem(word), vibe: resolvedVibe, isRealWord: true })),
+      ),
+    ]
+    const dnaRanked = pool
       .map((entry) => ({
         entry,
-        dna: dnaSimilarity(primarySeed, entry.word) + (entry.vibe === resolvedVibe ? 14 : 0),
+        dna: dnaSimilarity(primarySeed, entry.word) + (entry.vibe === resolvedVibe ? 12 : 0),
       }))
       .filter((x) => x.dna >= 54)
       .sort((a, b) => b.dna - a.dna)
@@ -882,7 +853,7 @@ export function generateCandidates(
     for (const { entry, dna } of dnaRanked) {
       add({
         stem: entry.word,
-        isSingleWord: entry.vibe !== 'blend',
+        isSingleWord: true,
         isRealWord: entry.isRealWord,
         isExact: false,
         relation: 'dna',
@@ -893,16 +864,29 @@ export function generateCandidates(
     }
   }
 
-  // 3. Single-query visual/phonetic morphs & compounds (skipped cleanly if Real Words Only is ON)
+  // 3. Single-query visual/phonetic morphs, coined extensions & compounds
   if (primarySeed && !rules.realWordsOnly) {
     const root = trimTrailingVowel(primarySeed)
-    for (const suf of SOFT_SUFFIXES) {
-      const cand = root + suf
-      if (cand !== primarySeed && cand.length >= 3 && cand.length <= 14) {
+    if (wave === 0) {
+      for (const suf of SOFT_SUFFIXES) {
+        const cand = root + suf
+        if (cand !== primarySeed && cand.length >= 3 && cand.length <= 14) {
+          add({
+            stem: cand,
+            isSingleWord: true,
+            isRealWord: REAL_WORD_SET.has(cand),
+            isExact: false,
+            relation: 'visual',
+            vibe: resolvedVibe,
+            matchHint: primarySeed,
+          })
+        }
+      }
+      for (const twin of visualTwins(primarySeed)) {
         add({
-          stem: cand,
-          isSingleWord: true,
-          isRealWord: REAL_WORD_SET.has(cand),
+          stem: twin,
+          isSingleWord: !twin.includes('-'),
+          isRealWord: REAL_WORD_SET.has(twin),
           isExact: false,
           relation: 'visual',
           vibe: resolvedVibe,
@@ -910,30 +894,26 @@ export function generateCandidates(
         })
       }
     }
-    for (const twin of visualTwins(primarySeed)) {
-      add({
-        stem: twin,
-        isSingleWord: !twin.includes('-'),
-        isRealWord: REAL_WORD_SET.has(twin),
-        isExact: false,
-        relation: 'visual',
-        vibe: resolvedVibe,
-        matchHint: primarySeed,
-      })
-    }
-    if (!rules.singleWordOnly) {
-      for (const pre of COMPOUND_PREFIXES) {
+    // High-availability .com brandable extensions of the user's seed
+    const rotEndings = rotateArray(BRANDABLE_ENDINGS, wave * 6)
+    for (const end of rotEndings.slice(0, 8)) {
+      const cand = root + end
+      if (cand !== primarySeed && cand.length >= 5 && cand.length <= 14) {
         add({
-          stem: pre + primarySeed,
-          isSingleWord: false,
+          stem: cand,
+          isSingleWord: true,
           isRealWord: false,
           isExact: false,
-          relation: 'hack',
+          relation: 'visual',
           vibe: resolvedVibe,
           matchHint: primarySeed,
         })
       }
-      for (const suf of COMPOUND_SUFFIXES) {
+    }
+    if (!rules.singleWordOnly) {
+      const rotPref = rotateArray(COMPOUND_PREFIXES, wave * 3)
+      const rotSuf = rotateArray(COMPOUND_SUFFIXES, wave * 5)
+      for (const suf of rotSuf.slice(0, 6)) {
         add({
           stem: primarySeed + suf,
           isSingleWord: false,
@@ -944,78 +924,164 @@ export function generateCandidates(
           matchHint: primarySeed,
         })
       }
+      for (const pre of rotPref.slice(0, 4)) {
+        add({
+          stem: pre + primarySeed,
+          isSingleWord: false,
+          isRealWord: false,
+          isExact: false,
+          relation: 'hack',
+          vibe: resolvedVibe,
+          matchHint: primarySeed,
+        })
+      }
     }
   }
 
-  // 4. Lexicon matching chosen/inferred vibe first (sorted by DNA resonance when query exists!)
-  const sortWithDna = (entries: LexiconEntry[]) => {
-    if (!primarySeed) return entries
+  // Collect roots from explicitly selected languages (interleaved across all selected languages)
+  const selectedLangRoots: string[] = []
+  if (activeLanguageCodes.length > 0) {
+    const maxLen = Math.max(...activeLanguageProfiles.map((p) => p.roots.length))
+    for (let i = 0; i < maxLen; i++) {
+      for (const profile of activeLanguageProfiles) {
+        const w = profile.roots[i]
+        if (w) selectedLangRoots.push(sanitizeStem(w))
+      }
+    }
+  }
+
+  // Collect style lexicon entries matching selected tones
+  const toneEntries =
+    activeTones.length > 0 ? LEXICON.filter((e) => activeTones.includes(e.vibe)) : LEXICON
+
+  const sortWithDna = <T extends { word: string }>(entries: T[]): T[] => {
+    if (!primarySeed) return rotateArray(entries, wave * 9)
     return entries
       .slice()
       .sort((a, b) => dnaSimilarity(primarySeed, b.word) - dnaSimilarity(primarySeed, a.word))
   }
 
-  if (resolvedVibe === 'blend') {
-    const blendOrder = rules.realWordsOnly
-      ? (['japanese', 'dutch', 'solar', 'minimal'] as const)
-      : (['blend', 'japanese', 'dutch', 'solar', 'minimal'] as const)
-    for (const v of blendOrder) {
-      for (const entry of sortWithDna(LEXICON.filter((e) => e.vibe === v))) {
-        const dna = primarySeed ? dnaSimilarity(primarySeed, entry.word) : 0
-        add({
-          stem: entry.word,
-          isSingleWord: entry.vibe !== 'blend',
-          isRealWord: entry.isRealWord,
-          isExact: false,
-          relation: dna >= 72 ? 'dna' : rawTokens.length === 0 ? 'pattern' : 'tone',
-          vibe: entry.vibe,
-          dnaScore: dna,
-        })
-      }
-    }
-  } else {
-    for (const entry of sortWithDna(LEXICON.filter((e) => e.vibe === resolvedVibe))) {
-      const dna = primarySeed ? dnaSimilarity(primarySeed, entry.word) : 0
+  // 4. For .com / saturated TLD discovery (or waves >= 1), prioritize a balanced mix of
+  // real roots + coined high-availability brandables + modern compounds so .com searches
+  // ALWAYS surface real available domains instead of 22 taken 4-letter dictionary words!
+  const seedPool = [
+    ...(primarySeed ? [primarySeed] : []),
+    ...selectedLangRoots,
+    ...toneEntries.map((e) => e.word),
+  ]
+
+  const realQuota = rules.realWordsOnly
+    ? limit
+    : preferComAvailable
+      ? wave === 0
+        ? Math.max(6, Math.floor(limit * 0.3))
+        : Math.max(4, Math.floor(limit * 0.2))
+      : wave === 0
+        ? Math.floor(limit * 0.65)
+        : Math.floor(limit * 0.35)
+
+  // 4a. Selected world languages' authentic real roots
+  if (selectedLangRoots.length > 0) {
+    const rotated = sortWithDna(selectedLangRoots.map((word) => ({ word })))
+    for (const { word } of rotated) {
+      if (out.length >= realQuota) break
+      const dna = primarySeed ? dnaSimilarity(primarySeed, word) : 0
       add({
-        stem: entry.word,
+        stem: word,
         isSingleWord: true,
-        isRealWord: entry.isRealWord,
+        isRealWord: true,
         isExact: false,
         relation: dna >= 72 ? 'dna' : rawTokens.length === 0 ? 'pattern' : 'tone',
-        vibe: entry.vibe,
+        vibe: resolvedVibe,
         dnaScore: dna,
       })
     }
   }
 
-  for (const entry of sortWithDna(LEXICON.filter((e) => e.vibe !== resolvedVibe))) {
+  // 4b. Style-matched lexicon words
+  for (const entry of sortWithDna(toneEntries)) {
+    if (out.length >= realQuota) break
     const dna = primarySeed ? dnaSimilarity(primarySeed, entry.word) : 0
     add({
       stem: entry.word,
-      isSingleWord: entry.vibe !== 'blend',
+      isSingleWord: true,
       isRealWord: entry.isRealWord,
       isExact: false,
-      relation: dna >= 74 ? 'dna' : rawTokens.length === 0 ? 'pattern' : 'tone',
+      relation: dna >= 72 ? 'dna' : rawTokens.length === 0 ? 'pattern' : 'tone',
       vibe: entry.vibe,
       dnaScore: dna,
     })
   }
 
-  // 5. Synthetic pronounceable generator (strictly skipped if Real Words Only is ON!)
-  if (
-    !rules.realWordsOnly &&
-    out.length < limit &&
-    (hasAnyRules(rules) || resolvedVibe === 'japanese' || resolvedVibe === 'dutch')
-  ) {
-    for (const synth of synthesizeFromRules(rules, limit - out.length, resolvedVibe)) {
+  // 4c. When Real Words Only is ON and still under limit, draw from all 72 world languages' real roots
+  if (rules.realWordsOnly && out.length < limit) {
+    const allReal = rotateArray(
+      WORLD_LANGUAGES.flatMap((lang) => lang.roots.map((r) => sanitizeStem(r)).filter(Boolean)),
+      wave * 17,
+    )
+    for (const word of allReal) {
       add({
-        stem: synth,
+        stem: word,
         isSingleWord: true,
-        isRealWord: false,
+        isRealWord: true,
         isExact: false,
-        relation: 'pattern',
+        relation: rawTokens.length === 0 ? 'pattern' : 'tone',
         vibe: resolvedVibe,
       })
+    }
+  }
+
+  // 5. High-availability coined single-word brandables & cross-language blends (skipped if Real Words Only)
+  if (!rules.realWordsOnly && out.length < limit) {
+    const compoundReserve =
+      !rules.singleWordOnly && preferComAvailable ? Math.floor((limit - out.length) * 0.35) : 0
+    const brandableTarget = Math.max(4, limit - out.length - compoundReserve)
+    const coined = synthesizeBrandables(
+      rules,
+      brandableTarget,
+      activeLanguageProfiles,
+      seedPool,
+      wave,
+      seen,
+    )
+    for (const stem of coined) {
+      add({
+        stem,
+        isSingleWord: true,
+        isRealWord: REAL_WORD_SET.has(stem),
+        isExact: false,
+        relation: rawTokens.length === 0 ? 'pattern' : 'tone',
+        vibe: resolvedVibe,
+      })
+    }
+
+    // 6. Clean two-part brandable compounds when Single words is OFF (very high .com availability!)
+    if (!rules.singleWordOnly && out.length < limit) {
+      const rotRoots = rotateArray(seedPool, wave * 5 + 3)
+      const rotSufs = rotateArray(COMPOUND_SUFFIXES, wave * 4)
+      const rotPres = rotateArray(COMPOUND_PREFIXES, wave * 3)
+      for (let i = 0; i < rotRoots.length && out.length < limit; i++) {
+        const r = sanitizeStem(rotRoots[i])
+        if (r.length < 3 || r.length > 7) continue
+        add({
+          stem: r + rotSufs[(i + wave) % rotSufs.length],
+          isSingleWord: false,
+          isRealWord: false,
+          isExact: false,
+          relation: 'hack',
+          vibe: resolvedVibe,
+        })
+        if (out.length < limit && i % 2 === 1) {
+          add({
+            stem: rotPres[(i + wave) % rotPres.length] + r,
+            isSingleWord: false,
+            isRealWord: false,
+            isExact: false,
+            relation: 'hack',
+            vibe: resolvedVibe,
+          })
+        }
+      }
     }
   }
 

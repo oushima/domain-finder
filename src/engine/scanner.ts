@@ -5,6 +5,7 @@ import {
   scoreCandidate,
   type Candidate,
   type ReasonCode,
+  type StyleTone,
   type VibeId,
 } from './suggest'
 import { getTldInfo } from './tlds'
@@ -33,7 +34,7 @@ export interface DomainResult {
   isSingleWord: boolean
   isExact: boolean
   relation: 'exact' | 'tone' | 'visual' | 'hack' | 'pattern' | 'dna'
-  vibe: Exclude<VibeId, 'any'>
+  vibe: StyleTone
   matchHint?: string
   wholesaleUsd: number
   renewalUsd: number
@@ -589,65 +590,22 @@ export async function inspectDomainDeep(
 
 export interface ScanCallbacks {
   onInit: (placeholders: DomainResult[], mode: EngineMode) => void
+  onAppend?: (placeholders: DomainResult[]) => void
   onUpdate: (result: DomainResult) => void
   onComplete: () => void
 }
 
-export async function runDomainScan(
-  params: {
-    query: string
-    tlds: string[]
-    vibe: VibeId
-    rules: PatternRules
-    limit?: number
-  },
-  signal: AbortSignal,
-  callbacks: ScanCallbacks,
-): Promise<void> {
-  const tlds = params.tlds.length > 0 ? params.tlds : ['com', 'dev', 'io', 'ai', 'app', 'co']
-  const limit = params.limit ?? 22
-  const candidates = generateCandidates(params.query, params.vibe, params.rules, limit)
+interface ScanJob {
+  cand: Candidate
+  tld: string
+  domain: string
+  isDomainHack?: boolean
+}
 
-  const jobs: Array<{ cand: Candidate; tld: string; domain: string; isDomainHack?: boolean }> = []
-  const jobSeen = new Set<string>()
-
-  // 0. Include clever domain hacks when the query naturally splits into a real TLD (e.g. "kanso" -> "kan.so")
-  if (!params.rules.singleWordOnly && !params.query.includes(',')) {
-    for (const hack of findDomainHacks(params.query)) {
-      const domain = `${hack.stem}.${hack.tld}`
-      if (jobSeen.has(domain)) continue
-      jobSeen.add(domain)
-      jobs.push({
-        cand: {
-          stem: hack.stem,
-          isSingleWord: true,
-          isRealWord: true,
-          isExact: false,
-          relation: 'hack',
-          vibe: params.vibe === 'any' ? 'solar' : params.vibe,
-          matchHint: hack.fullWord,
-        },
-        tld: hack.tld,
-        domain,
-        isDomainHack: true,
-      })
-    }
-  }
-
-  for (const cand of candidates) {
-    const maxTlds = cand.isExact ? tlds.length : Math.min(tlds.length, 3)
-    for (let i = 0; i < maxTlds; i++) {
-      const tld = tlds[i]
-      const domain = `${cand.stem}.${tld}`
-      if (jobSeen.has(domain)) continue
-      jobSeen.add(domain)
-      jobs.push({ cand, tld, domain })
-    }
-  }
-
-  const placeholders: DomainResult[] = jobs.map(({ cand, tld, domain, isDomainHack }) => {
+function buildPlaceholders(jobs: ScanJob[], query: string): DomainResult[] {
+  return jobs.map(({ cand, tld, domain, isDomainHack }) => {
     const info = getTldInfo(tld)
-    const { score, reasons } = scoreCandidate(cand, tld, params.query)
+    const { score, reasons } = scoreCandidate(cand, tld, query)
     const finalReasons: ReasonCode[] = isDomainHack
       ? (['domain_hack', ...reasons.filter((r) => r !== 'domain_hack')].slice(0, 3) as ReasonCode[])
       : reasons
@@ -679,62 +637,18 @@ export async function runDomainScan(
       renewalUsd: info.renewalUsd,
     }
   })
+}
 
-  const mode = await detectEngineMode()
-  if (signal.aborted) return
-
-  callbacks.onInit(placeholders, mode)
-  if (jobs.length === 0) {
-    callbacks.onComplete()
-    return
-  }
-
-  if (mode === 'go') {
-    const resolvedByGo = new Set<string>()
-    const ok = await streamFromGoBackend(params, tlds, limit, signal, (updated) => {
-      resolvedByGo.add(updated.domain)
-      callbacks.onUpdate(updated)
-    })
-    if (signal.aborted) return
-    if (ok) {
-      // Verify any extra client-generated jobs (e.g. Domain Hacks like kan.so) not returned by Go
-      const remaining = jobs.filter((j) => !resolvedByGo.has(j.domain))
-      const byDom = new Map(placeholders.map((p) => [p.domain, p]))
-      await Promise.all(
-        remaining.map(async (job) => {
-          const base = byDom.get(job.domain)
-          if (!base || signal.aborted) return
-          try {
-            const res = await verifyDomainEdge(job.domain, job.tld, signal, false)
-            if (signal.aborted) return
-            callbacks.onUpdate({
-              ...base,
-              status: res.status,
-              source: res.source,
-              confidence: res.confidence,
-              registrar: res.registrar,
-              createdAt: res.createdAt,
-              expiresAt: res.expiresAt,
-              nameservers: res.nameservers,
-              dnsRecords: res.dnsRecords,
-              latencyMs: res.latencyMs,
-              checkedAtMs: Date.now(),
-            })
-          } catch {
-            if (!signal.aborted) {
-              callbacks.onUpdate({ ...base, status: 'unknown', source: 'dns', confidence: 'dns' })
-            }
-          }
-        }),
-      )
-      if (!signal.aborted) callbacks.onComplete()
-      return
-    }
-  }
-
-  // Edge Direct bounded worker pool (max 6 workers + per-host pacing to prevent rate limits)
+async function runEdgeWorkerBatch(
+  jobs: ScanJob[],
+  placeholders: DomainResult[],
+  signal: AbortSignal,
+  onUpdate: (result: DomainResult) => void,
+): Promise<number> {
+  if (jobs.length === 0) return 0
   const byDomain = new Map(placeholders.map((p) => [p.domain, p]))
   let cursor = 0
+  let availCount = 0
   const workerCount = Math.min(6, jobs.length)
 
   const worker = async () => {
@@ -744,7 +658,6 @@ export async function runDomainScan(
       const base = byDomain.get(job.domain)
       if (!base) continue
       try {
-        // Request detailed RDAP metadata only on exact match (first item); rest use DNS-first fast-path
         const res = await verifyDomainEdge(
           job.domain,
           job.tld,
@@ -752,7 +665,8 @@ export async function runDomainScan(
           idx === 0 && job.cand.isExact,
         )
         if (signal.aborted) return
-        callbacks.onUpdate({
+        if (res.status === 'available') availCount++
+        onUpdate({
           ...base,
           status: res.status,
           source: res.source,
@@ -767,7 +681,7 @@ export async function runDomainScan(
         })
       } catch {
         if (signal.aborted) return
-        callbacks.onUpdate({
+        onUpdate({
           ...base,
           status: 'unknown',
           source: 'dns',
@@ -779,6 +693,141 @@ export async function runDomainScan(
   }
 
   await Promise.all(Array.from({ length: workerCount }, () => worker()))
+  return availCount
+}
+
+export async function runDomainScan(
+  params: {
+    query: string
+    tlds: string[]
+    vibe: VibeId
+    tones?: StyleTone[]
+    languages?: string[]
+    rules: PatternRules
+    limit?: number
+    wave?: number
+    excludeStems?: Set<string>
+  },
+  signal: AbortSignal,
+  callbacks: ScanCallbacks,
+): Promise<void> {
+  const tlds = params.tlds.length > 0 ? params.tlds : ['com', 'dev', 'io', 'ai', 'app', 'co']
+  const limit = params.limit ?? 24
+  const startWave = params.wave ?? 0
+  const tones = params.tones ?? (params.vibe !== 'any' ? [params.vibe] : [])
+  const languages = params.languages ?? []
+  const preferComAvailable = tlds.some((t) => ['com', 'net', 'org', 'co'].includes(t))
+  const seenStems = new Set<string>(params.excludeStems)
+  const jobSeen = new Set<string>()
+
+  const buildWaveJobs = (waveIdx: number, waveLimit: number): ScanJob[] => {
+    const candidates = generateCandidates(params.query, params.vibe, params.rules, waveLimit, {
+      tones,
+      languages,
+      wave: waveIdx,
+      excludeStems: seenStems,
+      preferComAvailable,
+    })
+    const jobs: ScanJob[] = []
+
+    // Include clever domain hacks on Wave 0 when query splits naturally into a real TLD
+    if (waveIdx === 0 && !params.rules.singleWordOnly && !params.query.includes(',')) {
+      for (const hack of findDomainHacks(params.query)) {
+        const domain = `${hack.stem}.${hack.tld}`
+        if (jobSeen.has(domain)) continue
+        jobSeen.add(domain)
+        jobs.push({
+          cand: {
+            stem: hack.stem,
+            isSingleWord: true,
+            isRealWord: true,
+            isExact: false,
+            relation: 'hack',
+            vibe: tones[0] ?? (params.vibe === 'any' ? 'solar' : params.vibe),
+            matchHint: hack.fullWord,
+          },
+          tld: hack.tld,
+          domain,
+          isDomainHack: true,
+        })
+      }
+    }
+
+    for (const cand of candidates) {
+      seenStems.add(cand.stem)
+      const maxTlds = cand.isExact ? tlds.length : Math.min(tlds.length, 3)
+      for (let i = 0; i < maxTlds; i++) {
+        const tld = tlds[i]
+        const domain = `${cand.stem}.${tld}`
+        if (jobSeen.has(domain)) continue
+        jobSeen.add(domain)
+        jobs.push({ cand, tld, domain })
+      }
+    }
+    return jobs
+  }
+
+  const wave0Jobs = buildWaveJobs(startWave, limit)
+  const wave0Placeholders = buildPlaceholders(wave0Jobs, params.query)
+
+  const mode = await detectEngineMode()
+  if (signal.aborted) return
+
+  if (startWave === 0) {
+    callbacks.onInit(wave0Placeholders, mode)
+  } else {
+    callbacks.onAppend?.(wave0Placeholders)
+  }
+
+  if (wave0Jobs.length === 0) {
+    callbacks.onComplete()
+    return
+  }
+
+  let availableFound = 0
+  const trackUpdate = (updated: DomainResult) => {
+    if (updated.status === 'available') availableFound++
+    callbacks.onUpdate(updated)
+  }
+
+  // Only use Go stream on Wave 0 when no multi-language selection requires client-side 72-language synthesis
+  const useGoStream =
+    mode === 'go' && startWave === 0 && languages.length === 0 && tones.length <= 1
+  if (useGoStream) {
+    const resolvedByGo = new Set<string>()
+    const ok = await streamFromGoBackend(params, tlds, limit, signal, (updated) => {
+      resolvedByGo.add(updated.domain)
+      trackUpdate(updated)
+    })
+    if (signal.aborted) return
+    if (ok) {
+      const remaining = wave0Jobs.filter((j) => !resolvedByGo.has(j.domain))
+      await runEdgeWorkerBatch(remaining, wave0Placeholders, signal, trackUpdate)
+      if (signal.aborted) return
+    } else {
+      await runEdgeWorkerBatch(wave0Jobs, wave0Placeholders, signal, trackUpdate)
+      if (signal.aborted) return
+    }
+  } else {
+    await runEdgeWorkerBatch(wave0Jobs, wave0Placeholders, signal, trackUpdate)
+    if (signal.aborted) return
+  }
+
+  // Automatic multi-wave deep hunter: when searching saturated TLDs like .com-only
+  // and Wave 0 found fewer than 6 available domains, automatically hunt up to 3 extra waves
+  // of fresh brandable candidates so the user always gets genuine available .com picks!
+  const isBulkExactList = params.query.includes(',') || params.query.includes('\n')
+  const targetAvailable = preferComAvailable ? 6 : 4
+  const maxAutoWaves = startWave === 0 && !isBulkExactList ? 3 : 0
+
+  for (let w = 1; w <= maxAutoWaves && availableFound < targetAvailable && !signal.aborted; w++) {
+    const nextJobs = buildWaveJobs(startWave + w, 24)
+    if (nextJobs.length === 0) break
+    const nextPlaceholders = buildPlaceholders(nextJobs, params.query)
+    callbacks.onAppend?.(nextPlaceholders)
+    await runEdgeWorkerBatch(nextJobs, nextPlaceholders, signal, trackUpdate)
+  }
+
   if (!signal.aborted) callbacks.onComplete()
 }
 
