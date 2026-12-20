@@ -11,7 +11,7 @@ import {
 import { getTldInfo } from './tlds'
 import { loadAllLanguagesCoreDictionaries, loadDictionariesForScan } from '../lib/dictionaries'
 import {
-  fetchRemoteSimilarityCloud,
+  fetchMultiSeedSimilarityCloud,
   rankSimilarWords,
   type SimilarityAxis,
   type SimilarityLangScope,
@@ -780,9 +780,12 @@ export async function runDomainScan(
   // instead of repeating the first lexicon entry every time.
   const emptySeedOffset = !params.query.trim() ? Math.floor(Math.random() * 113) + 1 : 0
 
-  const primarySeed =
-    !params.query.includes(',') && !params.query.includes('\n') ? sanitizeStem(params.query) : ''
-  const useSimilarity = similarityAxes.length > 0 && primarySeed.length >= 2
+  const seedTokens = params.query
+    .split(/[,;\n]+/)
+    .map((tok) => sanitizeStem(tok))
+    .filter((s) => s.length >= 2)
+    .slice(0, 4)
+  const useSimilarity = similarityAxes.length > 0 && seedTokens.length > 0
 
   // Lazy-load full dictionaries & (when Similarity is active) remote semantic/phonetic cloud in parallel
   const useAllLangsForSim = useSimilarity && similarityScope === 'all'
@@ -803,7 +806,7 @@ export async function runDomainScan(
         ? loadDictionariesForScan(simTargetLangs)
         : Promise.resolve(null),
     useSimilarity
-      ? fetchRemoteSimilarityCloud(primarySeed, similarityAxes, needMultilingualCloud, signal)
+      ? fetchMultiSeedSimilarityCloud(seedTokens, similarityAxes, needMultilingualCloud, signal)
       : Promise.resolve(undefined),
   ])
   if (signal.aborted) return
@@ -812,12 +815,13 @@ export async function runDomainScan(
   if (useSimilarity && simDictionaries) {
     const allowedSet = useAllLangsForSim ? null : new Set(simTargetLangs)
     similarMatches = rankSimilarWords({
-      seed: primarySeed,
+      seed: seedTokens[0],
+      seeds: seedTokens,
       axes: similarityAxes,
       dictionaries: simDictionaries,
       allowedLanguages: allowedSet,
       remoteCloud,
-      limit: Math.max(limit + 60, 180),
+      limit: Math.max(limit + 80, 220),
     })
   }
 

@@ -534,18 +534,21 @@ export async function fetchRemoteSimilarityCloud(
     const wantSound = axes.includes('sound')
     const wantLook = axes.includes('look')
 
-    const [mlRaw, trgRaw, slRaw, nryRaw, spRaw] = await Promise.all([
-      wantMeaning ? fetchDatamuseList(`ml=${encodeURIComponent(cleanSeed)}&max=65`, signal) : [],
+    const [mlRaw, synRaw, trgRaw, slRaw, nryRaw, spRaw] = await Promise.all([
+      wantMeaning ? fetchDatamuseList(`ml=${encodeURIComponent(cleanSeed)}&max=100`, signal) : [],
       wantMeaning
-        ? fetchDatamuseList(`rel_trg=${encodeURIComponent(cleanSeed)}&max=25`, signal)
+        ? fetchDatamuseList(`rel_syn=${encodeURIComponent(cleanSeed)}&max=40`, signal)
         : [],
-      wantSound ? fetchDatamuseList(`sl=${encodeURIComponent(cleanSeed)}&max=45`, signal) : [],
-      wantSound ? fetchDatamuseList(`rel_nry=${encodeURIComponent(cleanSeed)}&max=25`, signal) : [],
-      wantLook ? fetchDatamuseList(`sp=${encodeURIComponent(cleanSeed)}&max=45`, signal) : [],
+      wantMeaning
+        ? fetchDatamuseList(`rel_trg=${encodeURIComponent(cleanSeed)}&max=30`, signal)
+        : [],
+      wantSound ? fetchDatamuseList(`sl=${encodeURIComponent(cleanSeed)}&max=60`, signal) : [],
+      wantSound ? fetchDatamuseList(`rel_nry=${encodeURIComponent(cleanSeed)}&max=35`, signal) : [],
+      wantLook ? fetchDatamuseList(`sp=${encodeURIComponent(cleanSeed)}&max=60`, signal) : [],
     ])
 
     let meaningSeed = cleanSeed
-    let meaningItems = mlRaw
+    let meaningItems = [...synRaw, ...mlRaw]
     // If user typed a non-English seed (e.g. Dutch "geluk" or Japanese "hikari"), pivot via Wiktionary gloss
     if (wantMeaning && meaningItems.length < 3 && !signal.aborted) {
       const gloss = await resolveEnglishGloss(cleanSeed, signal)
@@ -589,7 +592,7 @@ export async function fetchRemoteSimilarityCloud(
         ...meaningItems
           .map((x) => cleanSingleWord(x.word))
           .filter((w) => w && w !== meaningSeed && w !== cleanSeed)
-          .slice(0, 3),
+          .slice(0, 5),
       ]
       const uniquePivots = Array.from(new Set(pivotWords))
       const transBatches = await Promise.all(
@@ -665,15 +668,64 @@ function passesFastPrefilter(
   return false
 }
 
+export async function fetchMultiSeedSimilarityCloud(
+  seeds: string[],
+  axes: SimilarityAxis[],
+  needMultilingual: boolean,
+  parentSignal: AbortSignal,
+): Promise<RemoteCloud> {
+  const cleanSeeds = Array.from(
+    new Set(seeds.map((s) => sanitizeStem(s)).filter((s) => s.length >= 2)),
+  ).slice(0, 4)
+  if (cleanSeeds.length === 0) return { meaning: [], sound: [], look: [] }
+  if (cleanSeeds.length === 1) {
+    return fetchRemoteSimilarityCloud(cleanSeeds[0], axes, needMultilingual, parentSignal)
+  }
+  const clouds = await Promise.all(
+    cleanSeeds.map((s) => fetchRemoteSimilarityCloud(s, axes, needMultilingual, parentSignal)),
+  )
+  const seedSet = new Set(cleanSeeds)
+  const mergeList = (lists: Array<Array<{ stem: string; score: number; language: string }>>) => {
+    const map = new Map<string, { stem: string; score: number; language: string; hits: number }>()
+    for (const list of lists) {
+      for (const item of list) {
+        if (seedSet.has(item.stem)) continue
+        const prev = map.get(item.stem)
+        if (!prev) {
+          map.set(item.stem, { ...item, hits: 1 })
+        } else {
+          prev.hits++
+          prev.score = Math.min(99, Math.max(prev.score, item.score) + 6)
+        }
+      }
+    }
+    return Array.from(map.values()).map(({ stem, score, language }) => ({ stem, score, language }))
+  }
+  return {
+    meaning: mergeList(clouds.map((c) => c.meaning)),
+    sound: mergeList(clouds.map((c) => c.sound)),
+    look: mergeList(clouds.map((c) => c.look)),
+  }
+}
+
 export function rankSimilarWords(params: {
   seed: string
+  seeds?: string[]
   axes: SimilarityAxis[]
   dictionaries: Map<string, string[]>
   allowedLanguages: Set<string> | null // null = all 78 languages
   remoteCloud?: RemoteCloud
   limit?: number
 }): SimilarWordMatch[] {
-  const seed = sanitizeStem(params.seed)
+  const seedList = Array.from(
+    new Set(
+      (params.seeds && params.seeds.length > 0 ? params.seeds : [params.seed])
+        .map((s) => sanitizeStem(s))
+        .filter((s) => s.length >= 2),
+    ),
+  ).slice(0, 4)
+  const seed = seedList[0] ?? ''
+  const seedSet = new Set(seedList)
   const axes = params.axes
   if (!seed || axes.length === 0) return []
 
@@ -682,6 +734,23 @@ export function rankSimilarWords(params: {
   const wantMeaning = axes.includes('meaning')
   const allowed = params.allowedLanguages
   const limit = params.limit ?? 180
+
+  const bestLookAcrossSeeds = (cand: string): number => {
+    let best = 0
+    for (const s of seedList) {
+      const sc = computeLookSimilarity(s, cand)
+      if (sc > best) best = sc
+    }
+    return best
+  }
+  const bestSoundAcrossSeeds = (cand: string): number => {
+    let best = 0
+    for (const s of seedList) {
+      const sc = computeSoundSimilarity(s, cand)
+      if (sc > best) best = sc
+    }
+    return best
+  }
 
   interface Acc {
     stem: string
@@ -698,7 +767,7 @@ export function rankSimilarWords(params: {
     lang: string | undefined,
     patch: Partial<Pick<Acc, 'lookScore' | 'soundScore' | 'meaningScore'>>,
   ) => {
-    if (!stem || stem === seed) return
+    if (!stem || seedSet.has(stem)) return
     if (allowed && lang && !allowed.has(lang)) return
     let entry = accMap.get(stem)
     if (!entry) {
@@ -744,24 +813,35 @@ export function rankSimilarWords(params: {
     }
   }
 
-  // 2. Scan Local Language Dictionaries for Look and/or Sound (fast 2-stage scan)
+  // 2. Scan Local Language Dictionaries for Look and/or Sound (fast 2-stage scan across all seeds)
   if (wantLook || wantSound) {
-    const seedPhon = phoneticNormalize(seed)
-    const seedEnd2 = seed.length >= 2 ? seed.slice(-2) : ''
-    const seedBigrams = new Set<string>()
-    for (let i = 0; i < seed.length - 1; i++) {
-      seedBigrams.add(seed.slice(i, i + 2))
-    }
+    const seedMeta = seedList.map((s) => {
+      const bg = new Set<string>()
+      for (let i = 0; i < s.length - 1; i++) bg.add(s.slice(i, i + 2))
+      return {
+        seed: s,
+        phon: phoneticNormalize(s),
+        end2: s.length >= 2 ? s.slice(-2) : '',
+        bigrams: bg,
+      }
+    })
 
     for (const [langCode, words] of params.dictionaries.entries()) {
       if (allowed && !allowed.has(langCode)) continue
       for (let i = 0; i < words.length; i++) {
         const w = words[i]
-        if (w === seed) continue
-        if (!passesFastPrefilter(seed, seedPhon, seedBigrams, seedEnd2, w)) continue
+        if (seedSet.has(w)) continue
+        let preOk = false
+        for (const sm of seedMeta) {
+          if (passesFastPrefilter(sm.seed, sm.phon, sm.bigrams, sm.end2, w)) {
+            preOk = true
+            break
+          }
+        }
+        if (!preOk) continue
 
-        const look = wantLook ? computeLookSimilarity(seed, w) : 0
-        const sound = wantSound ? computeSoundSimilarity(seed, w) : 0
+        const look = wantLook ? bestLookAcrossSeeds(w) : 0
+        const sound = wantSound ? bestSoundAcrossSeeds(w) : 0
         const passesLook = wantLook && look >= 56
         const passesSound = wantSound && sound >= 60
         if (!passesLook && !passesSound) continue
@@ -774,8 +854,8 @@ export function rankSimilarWords(params: {
   // 3. Cross-score EVERY collected candidate across all active axes so multi-axis hits shine!
   const scored: SimilarWordMatch[] = []
   for (const item of accMap.values()) {
-    const look = wantLook ? Math.max(item.lookScore, computeLookSimilarity(seed, item.stem)) : 0
-    const sound = wantSound ? Math.max(item.soundScore, computeSoundSimilarity(seed, item.stem)) : 0
+    const look = wantLook ? Math.max(item.lookScore, bestLookAcrossSeeds(item.stem)) : 0
+    const sound = wantSound ? Math.max(item.soundScore, bestSoundAcrossSeeds(item.stem)) : 0
     const meaning = wantMeaning ? item.meaningScore : 0
 
     const matchedAxes: SimilarityAxis[] = []

@@ -14,12 +14,14 @@ import FlagIcon from './FlagIcon.vue'
 import { WORLD_LANGUAGES, getLocalizedLanguageName } from '../lib/languages'
 import { MOTION, pressSpring, springTo } from '../lib/motion'
 import { currentLocale, t } from '../i18n'
+import type { SoundFeel } from '../engine/patterns'
 import type { SimilarityAxis, SimilarityLangScope } from '../lib/similarity'
 
 const props = withDefaults(
   defineProps<{
     axes: SimilarityAxis[]
     scope: SimilarityLangScope
+    soundFeel: SoundFeel
     selectedLanguages: string[]
     hasQuery: boolean
     fullWidthMobile?: boolean
@@ -32,6 +34,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   'update:axes': [value: SimilarityAxis[]]
   'update:scope': [value: SimilarityLangScope]
+  'update:soundFeel': [value: SoundFeel]
 }>()
 
 const open = ref(false)
@@ -65,8 +68,24 @@ const axisItems = computed(() => [
   },
 ])
 
+const feelItems = computed(() => [
+  { id: 'any' as SoundFeel, label: t.value.similarity.feelAny },
+  { id: 'grounded' as SoundFeel, label: t.value.similarity.feelGrounded },
+  { id: 'crisp' as SoundFeel, label: t.value.similarity.feelCrisp },
+  { id: 'flowing' as SoundFeel, label: t.value.similarity.feelFlowing },
+])
+
+const isActive = computed(() => props.axes.length > 0 || props.soundFeel !== 'any')
+
 const triggerSummary = computed(() => {
-  if (props.axes.length === 0) return t.value.similarity.label
+  if (props.axes.length === 0) {
+    if (props.soundFeel !== 'any') {
+      return (
+        feelItems.value.find((f) => f.id === props.soundFeel)?.label ?? t.value.similarity.label
+      )
+    }
+    return t.value.similarity.label
+  }
   if (props.axes.length === 3) return t.value.similarity.allThree
   return props.axes
     .map((a) => axisItems.value.find((item) => item.id === a)?.shortLabel ?? a)
@@ -94,6 +113,12 @@ function setScope(next: SimilarityLangScope): void {
 
 function clearAxes(): void {
   emit('update:axes', [])
+  if (props.soundFeel !== 'any') emit('update:soundFeel', 'any')
+}
+
+function setSoundFeel(next: SoundFeel): void {
+  if (next === props.soundFeel) return
+  emit('update:soundFeel', next)
 }
 
 function computeFloatingPosition(): void {
@@ -187,7 +212,7 @@ onBeforeUnmount(() => {
       type="button"
       class="inline-flex items-center justify-center gap-1.5 sm:gap-2 h-[42px] px-3.5 sm:px-4 rounded-full border text-sm font-medium transition-colors cursor-pointer select-none box-border"
       :class="[
-        axes.length > 0
+        isActive
           ? 'border-[var(--accent-solar)]/60 bg-[var(--accent-solar)]/12 text-[var(--ink-primary)] font-semibold'
           : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]',
         fullWidthMobile ? 'w-full sm:w-auto justify-between sm:justify-center' : '',
@@ -203,7 +228,7 @@ onBeforeUnmount(() => {
       <span class="inline-flex items-center gap-1.5 min-w-0">
         <Sparkles
           class="w-4 h-4 shrink-0"
-          :class="axes.length > 0 ? 'text-[var(--accent-solar)]' : 'text-[var(--ink-muted)]'"
+          :class="isActive ? 'text-[var(--accent-solar)]' : 'text-[var(--ink-muted)]'"
         />
         <span class="truncate max-w-[148px]">{{ triggerSummary }}</span>
       </span>
@@ -230,7 +255,7 @@ onBeforeUnmount(() => {
           </p>
         </div>
         <button
-          v-if="axes.length > 0"
+          v-if="isActive"
           type="button"
           class="shrink-0 h-7 px-2.5 rounded-full text-xs font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-hover)] inline-flex items-center gap-1 transition-colors cursor-pointer"
           @click="clearAxes"
@@ -287,6 +312,31 @@ onBeforeUnmount(() => {
             <Check v-if="axes.includes(item.id)" class="w-3 h-3 stroke-[3]" />
           </span>
         </button>
+      </div>
+
+      <!-- Sound Character (Grounded / Crisp / Flowing) -->
+      <div class="pt-2.5 border-t border-[var(--border-subtle)] space-y-2">
+        <p class="px-1 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
+          {{ t.similarity.feelLabel }}
+        </p>
+        <div
+          class="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[var(--bg-muted)]/85 border border-[var(--border-subtle)]"
+        >
+          <button
+            v-for="item in feelItems"
+            :key="item.id"
+            type="button"
+            class="h-8 px-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer truncate"
+            :class="
+              soundFeel === item.id
+                ? 'bg-[var(--bg-elevated)] text-[var(--ink-primary)] shadow-xs border border-[var(--border-subtle)]'
+                : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+            "
+            @click="setSoundFeel(item.id)"
+          >
+            {{ item.label }}
+          </button>
+        </div>
       </div>
 
       <!-- Language Scope Selector (All 78 languages vs Selected languages only) -->

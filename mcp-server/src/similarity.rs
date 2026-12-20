@@ -695,38 +695,45 @@ pub async fn fetch_remote_similarity_cloud(
     let want_look = axes.contains(&SimilarityAxis::Look);
     let enc = urlencoding::encode(&clean_seed);
 
-    let (ml_raw, trg_raw, sound_raw, nry_raw, look_raw) = tokio::join!(
+    let (ml_raw, syn_raw, trg_raw, sound_raw, nry_raw, look_raw) = tokio::join!(
         async {
             if want_meaning {
-                fetch_datamuse(client, &format!("ml={enc}&max=65")).await
+                fetch_datamuse(client, &format!("ml={enc}&max=100")).await
             } else {
                 Vec::new()
             }
         },
         async {
             if want_meaning {
-                fetch_datamuse(client, &format!("rel_trg={enc}&max=25")).await
+                fetch_datamuse(client, &format!("rel_syn={enc}&max=40")).await
+            } else {
+                Vec::new()
+            }
+        },
+        async {
+            if want_meaning {
+                fetch_datamuse(client, &format!("rel_trg={enc}&max=30")).await
             } else {
                 Vec::new()
             }
         },
         async {
             if want_sound {
-                fetch_datamuse(client, &format!("sl={enc}&max=45")).await
+                fetch_datamuse(client, &format!("sl={enc}&max=60")).await
             } else {
                 Vec::new()
             }
         },
         async {
             if want_sound {
-                fetch_datamuse(client, &format!("rel_nry={enc}&max=25")).await
+                fetch_datamuse(client, &format!("rel_nry={enc}&max=35")).await
             } else {
                 Vec::new()
             }
         },
         async {
             if want_look {
-                fetch_datamuse(client, &format!("sp={enc}&max=45")).await
+                fetch_datamuse(client, &format!("sp={enc}&max=60")).await
             } else {
                 Vec::new()
             }
@@ -734,7 +741,8 @@ pub async fn fetch_remote_similarity_cloud(
     );
 
     let mut meaning_seed = clean_seed.clone();
-    let mut meaning_items = ml_raw;
+    let mut meaning_items = syn_raw;
+    meaning_items.extend(ml_raw);
     if want_meaning
         && meaning_items.len() < 3
         && let Some(gloss) = resolve_english_gloss(client, &clean_seed).await
@@ -791,7 +799,7 @@ pub async fn fetch_remote_similarity_cloud(
             let s = clean_single_word(word);
             if !s.is_empty() && s != meaning_seed && s != clean_seed && !pivots.contains(&s) {
                 pivots.push(s);
-                if pivots.len() >= 4 {
+                if pivots.len() >= 6 {
                     break;
                 }
             }
@@ -855,6 +863,71 @@ pub async fn fetch_remote_similarity_cloud(
     cloud
 }
 
+/// Fetches and merges remote semantic, phonetic, and orthographic clouds across up to 4 seeds.
+pub async fn fetch_multi_seed_similarity_cloud(
+    client: &reqwest::Client,
+    cache: &SimilarityCloudCache,
+    seeds: &[String],
+    axes: &[SimilarityAxis],
+    need_multilingual: bool,
+) -> RemoteCloud {
+    let mut clean: Vec<String> = Vec::new();
+    for s in seeds {
+        let st = sanitize_stem(s);
+        if st.len() >= 2 && !clean.contains(&st) {
+            clean.push(st);
+            if clean.len() >= 4 {
+                break;
+            }
+        }
+    }
+    if clean.is_empty() {
+        return RemoteCloud::default();
+    }
+    if clean.len() == 1 {
+        return fetch_remote_similarity_cloud(client, cache, &clean[0], axes, need_multilingual)
+            .await;
+    }
+
+    let futs = clean
+        .iter()
+        .map(|s| fetch_remote_similarity_cloud(client, cache, s, axes, need_multilingual));
+    let clouds = futures::future::join_all(futs).await;
+    let seed_set: HashSet<&str> = clean.iter().map(String::as_str).collect();
+
+    let merge = |lists: Vec<Vec<RemoteEntry>>| -> Vec<RemoteEntry> {
+        let mut map: HashMap<String, RemoteEntry> = HashMap::new();
+        for list in lists {
+            for item in list {
+                if seed_set.contains(item.stem.as_str()) {
+                    continue;
+                }
+                map.entry(item.stem.clone())
+                    .and_modify(|prev| {
+                        prev.score = prev.score.max(item.score).saturating_add(6).min(99);
+                    })
+                    .or_insert(item);
+            }
+        }
+        map.into_values().collect()
+    };
+
+    let mut m_lists = Vec::with_capacity(clouds.len());
+    let mut s_lists = Vec::with_capacity(clouds.len());
+    let mut l_lists = Vec::with_capacity(clouds.len());
+    for c in clouds {
+        m_lists.push(c.meaning);
+        s_lists.push(c.sound);
+        l_lists.push(c.look);
+    }
+
+    RemoteCloud {
+        meaning: merge(m_lists),
+        sound: merge(s_lists),
+        look: merge(l_lists),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 5. Fast 2-Stage Cross-Language Dictionary Similarity Ranking
 // ---------------------------------------------------------------------------
@@ -890,6 +963,13 @@ fn passes_fast_prefilter(
     false
 }
 
+struct SeedPreMeta {
+    seed: Vec<u8>,
+    phon: Vec<u8>,
+    end2: Vec<u8>,
+    bigrams: HashSet<(u8, u8)>,
+}
+
 struct SimilarityAcc {
     stem: String,
     language: Option<String>,
@@ -908,18 +988,63 @@ pub fn rank_similar_words<S: std::hash::BuildHasher>(
     remote_cloud: Option<&RemoteCloud>,
     limit: usize,
 ) -> Vec<SimilarWordMatch> {
-    let seed = sanitize_stem(seed_raw);
-    if seed.is_empty() || axes.is_empty() || limit == 0 {
+    let single = [seed_raw.to_string()];
+    rank_similar_words_multi(
+        &single,
+        axes,
+        dictionaries,
+        allowed_languages,
+        remote_cloud,
+        limit,
+    )
+}
+
+#[must_use]
+pub fn rank_similar_words_multi<S: std::hash::BuildHasher>(
+    seeds_raw: &[String],
+    axes: &[SimilarityAxis],
+    dictionaries: &HashMap<String, Vec<String>, S>,
+    allowed_languages: Option<&HashSet<String, S>>,
+    remote_cloud: Option<&RemoteCloud>,
+    limit: usize,
+) -> Vec<SimilarWordMatch> {
+    let mut seed_list: Vec<String> = Vec::new();
+    for s in seeds_raw {
+        let clean = sanitize_stem(s);
+        if clean.len() >= 2 && !seed_list.contains(&clean) {
+            seed_list.push(clean);
+            if seed_list.len() >= 4 {
+                break;
+            }
+        }
+    }
+    if seed_list.is_empty() || axes.is_empty() || limit == 0 {
         return Vec::new();
     }
+    let seed_set: HashSet<&str> = seed_list.iter().map(String::as_str).collect();
 
     let want_look = axes.contains(&SimilarityAxis::Look);
     let want_sound = axes.contains(&SimilarityAxis::Sound);
     let want_meaning = axes.contains(&SimilarityAxis::Meaning);
 
+    let best_look = |cand: &str| -> u32 {
+        seed_list
+            .iter()
+            .map(|s| compute_look_similarity(s, cand))
+            .max()
+            .unwrap_or(0)
+    };
+    let best_sound = |cand: &str| -> u32 {
+        seed_list
+            .iter()
+            .map(|s| compute_sound_similarity(s, cand))
+            .max()
+            .unwrap_or(0)
+    };
+
     let mut acc_map: HashMap<String, SimilarityAcc> = HashMap::new();
     let mut upsert = |stem: &str, lang: Option<&str>, look_s: u32, sound_s: u32, meaning_s: u32| {
-        if stem.is_empty() || stem == seed {
+        if stem.is_empty() || seed_set.contains(stem) {
             return;
         }
         if let (Some(allow), Some(l)) = (allowed_languages, lang)
@@ -966,15 +1091,25 @@ pub fn rank_similar_words<S: std::hash::BuildHasher>(
     }
 
     if want_look || want_sound {
-        let seed_bytes = seed.as_bytes();
-        let seed_phon = phonetic_normalize(&seed);
-        let seed_phon_bytes = seed_phon.as_bytes();
-        let seed_end2 = if seed_bytes.len() >= 2 {
-            &seed_bytes[seed_bytes.len() - 2..]
-        } else {
-            &[]
-        };
-        let seed_bigrams: HashSet<(u8, u8)> = seed_bytes.windows(2).map(|w| (w[0], w[1])).collect();
+        let seed_meta: Vec<SeedPreMeta> = seed_list
+            .iter()
+            .map(|s| {
+                let sb = s.as_bytes().to_vec();
+                let sp = phonetic_normalize(s).into_bytes();
+                let end2 = if sb.len() >= 2 {
+                    sb[sb.len() - 2..].to_vec()
+                } else {
+                    Vec::new()
+                };
+                let bg: HashSet<(u8, u8)> = sb.windows(2).map(|w| (w[0], w[1])).collect();
+                SeedPreMeta {
+                    seed: sb,
+                    phon: sp,
+                    end2,
+                    bigrams: bg,
+                }
+            })
+            .collect();
 
         for (lang_code, words) in dictionaries {
             if let Some(allow) = allowed_languages
@@ -983,28 +1118,18 @@ pub fn rank_similar_words<S: std::hash::BuildHasher>(
                 continue;
             }
             for w in words {
-                if w == &seed {
+                if seed_set.contains(w.as_str()) {
                     continue;
                 }
-                if !passes_fast_prefilter(
-                    seed_bytes,
-                    seed_phon_bytes,
-                    &seed_bigrams,
-                    seed_end2,
-                    w.as_bytes(),
-                ) {
+                let wb = w.as_bytes();
+                let pre_ok = seed_meta
+                    .iter()
+                    .any(|m| passes_fast_prefilter(&m.seed, &m.phon, &m.bigrams, &m.end2, wb));
+                if !pre_ok {
                     continue;
                 }
-                let look = if want_look {
-                    compute_look_similarity(&seed, w)
-                } else {
-                    0
-                };
-                let sound = if want_sound {
-                    compute_sound_similarity(&seed, w)
-                } else {
-                    0
-                };
+                let look = if want_look { best_look(w) } else { 0 };
+                let sound = if want_sound { best_sound(w) } else { 0 };
                 if (want_look && look >= 56) || (want_sound && sound >= 60) {
                     upsert(w, Some(lang_code), look, sound, 0);
                 }
@@ -1015,14 +1140,12 @@ pub fn rank_similar_words<S: std::hash::BuildHasher>(
     let mut scored: Vec<SimilarWordMatch> = Vec::with_capacity(acc_map.len());
     for item in acc_map.into_values() {
         let look = if want_look {
-            item.look_score
-                .max(compute_look_similarity(&seed, &item.stem))
+            item.look_score.max(best_look(&item.stem))
         } else {
             0
         };
         let sound = if want_sound {
-            item.sound_score
-                .max(compute_sound_similarity(&seed, &item.stem))
+            item.sound_score.max(best_sound(&item.stem))
         } else {
             0
         };

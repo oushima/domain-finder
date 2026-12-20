@@ -6,6 +6,7 @@ import {
   createEmptyRules,
   extractExplicitTld,
   matchesRules,
+  matchesSoundFeel,
   sanitizeStem,
 } from '../src/engine/patterns'
 import {
@@ -364,5 +365,13 @@ describe('Native localization parity & PWA version hash', () => {
     expect(existsSync(allCorePath)).toBe(true)
     const coreLines = readFileSync(allCorePath, 'utf8').split('\n').filter(Boolean)
     expect(coreLines.length).toBe(WORLD_LANGUAGES.length)
+
+    // Verify grounded soundFeel filters out fairy/diminutive words while keeping bold classic words
+    expect(matchesSoundFeel('claude', 'grounded')).toBe(true)
+    expect(matchesSoundFeel('ecstasy', 'grounded')).toBe(true)
+    expect(matchesSoundFeel('invictus', 'grounded')).toBe(true)
+    expect(matchesSoundFeel('sparkle', 'grounded')).toBe(false)
+    expect(matchesSoundFeel('fluffie', 'grounded')).toBe(false)
+    expect(matchesSoundFeel('lumielle', 'grounded')).toBe(false)
   })
 })

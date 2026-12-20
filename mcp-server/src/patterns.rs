@@ -18,6 +18,16 @@ pub enum WordOrigin {
     Invented,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SoundFeel {
+    #[default]
+    Any,
+    Grounded,
+    Crisp,
+    Flowing,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PatternRules {
@@ -31,9 +41,116 @@ pub struct PatternRules {
     pub single_word_only: bool,
     pub real_words_only: bool,
     pub word_origin: WordOrigin,
+    pub sound_feel: SoundFeel,
     pub letters_only: bool,
     pub pronounceable_only: bool,
     pub wildcard: String,
+}
+
+const FAIRY_SUBSTRINGS: &[&str] = &[
+    "fairy", "pixie", "sparkle", "twinkle", "flutter", "whim", "doodle", "giggle", "cuddle",
+    "fluff", "bubble", "petal", "bloom", "peppy", "zippy", "jolly", "mirth", "wisp",
+];
+const FAIRY_ENDINGS: &[&str] = &[
+    "elle", "ella", "ette", "etta", "illy", "ily", "itty", "bitty", "ina", "ini",
+];
+
+fn is_strong_consonant(b: u8) -> bool {
+    matches!(
+        b,
+        b'c' | b'k'
+            | b'd'
+            | b't'
+            | b'g'
+            | b'r'
+            | b'v'
+            | b'x'
+            | b'n'
+            | b'm'
+            | b'b'
+            | b'p'
+            | b's'
+            | b'z'
+    )
+}
+
+fn is_flow_char(b: u8) -> bool {
+    matches!(
+        b,
+        b'a' | b'e' | b'i' | b'o' | b'u' | b'l' | b'm' | b'n' | b'r' | b's' | b'v' | b'h'
+    )
+}
+
+/// Checks whether a domain stem fits the requested phonetic sound character.
+#[must_use]
+pub fn matches_sound_feel(stem: &str, feel: SoundFeel) -> bool {
+    if feel == SoundFeel::Any {
+        return true;
+    }
+    let s = stem.trim().to_ascii_lowercase();
+    if s.len() < 3 {
+        return false;
+    }
+    let mut letters = 0usize;
+    let mut vowels = 0usize;
+    let mut strong = 0usize;
+    let mut flow = 0usize;
+    let mut max_consec_v = 0usize;
+    let mut cur_v = 0usize;
+
+    for b in s.bytes() {
+        if !b.is_ascii_lowercase() {
+            continue;
+        }
+        letters += 1;
+        if is_vowel(b) {
+            vowels += 1;
+            cur_v += 1;
+            max_consec_v = max_consec_v.max(cur_v);
+        } else {
+            cur_v = 0;
+            if is_strong_consonant(b) {
+                strong += 1;
+            }
+        }
+        if is_flow_char(b) {
+            flow += 1;
+        }
+    }
+    if letters == 0 {
+        return false;
+    }
+    let cons_ratio = (letters - vowels) as f64 / letters as f64;
+
+    match feel {
+        SoundFeel::Any => true,
+        SoundFeel::Grounded => {
+            if FAIRY_SUBSTRINGS.iter().any(|sub| s.contains(sub)) {
+                return false;
+            }
+            if FAIRY_ENDINGS.iter().any(|end| s.ends_with(end)) {
+                return false;
+            }
+            if s.ends_with("ie")
+                || s.ends_with("ey")
+                || s.ends_with("zy")
+                || s.ends_with("isy")
+                || s.ends_with("osy")
+            {
+                return false;
+            }
+            if max_consec_v >= 3 {
+                return false;
+            }
+            strong >= 2 && cons_ratio >= 0.42
+        }
+        SoundFeel::Crisp => {
+            (4..=9).contains(&s.len()) && strong >= 2 && cons_ratio >= 0.48 && max_consec_v <= 2
+        }
+        SoundFeel::Flowing => {
+            vowels >= 2 && (flow as f64 / letters as f64) >= 0.65 && cons_ratio <= 0.62
+        }
+    }
 }
 
 impl PatternRules {
@@ -89,6 +206,9 @@ impl PatternRules {
             count += 1;
         }
         if self.resolved_word_origin() != WordOrigin::Any {
+            count += 1;
+        }
+        if self.sound_feel != SoundFeel::Any {
             count += 1;
         }
         count
@@ -260,6 +380,9 @@ pub fn matches_rules(stem: &str, rules: &PatternRules, is_single_word: bool) -> 
         return false;
     }
     if rules.pronounceable_only && !is_pronounceable(&s) {
+        return false;
+    }
+    if rules.sound_feel != SoundFeel::Any && !matches_sound_feel(&s, rules.sound_feel) {
         return false;
     }
 

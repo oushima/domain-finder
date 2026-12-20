@@ -890,8 +890,13 @@ pub fn generate_candidates(params: &GenerateParams<'_>) -> Vec<Candidate> {
         });
     }
 
-    // 2. Dedicated Look / Sound / Meaning similarity matches
-    if !primary_seed.is_empty() && !params.similar_matches.is_empty() && !invented_only {
+    // 2. Dedicated Look / Sound / Meaning similarity matches (single or multi-seed)
+    if !raw_tokens.is_empty() && !params.similar_matches.is_empty() && !invented_only {
+        let hint_seed = if primary_seed.is_empty() {
+            sanitize_stem(raw_tokens[0])
+        } else {
+            primary_seed.clone()
+        };
         for m in params.similar_matches {
             if collector.len() >= params.limit {
                 break;
@@ -911,7 +916,7 @@ pub fn generate_candidates(params: &GenerateParams<'_>) -> Vec<Candidate> {
                 relation: rel,
                 vibe: resolved_vibe,
                 dna_score: Some(m.composite_score),
-                match_hint: Some(primary_seed.clone()),
+                match_hint: Some(hint_seed.clone()),
                 language: m.language.clone(),
                 similarity_axes: m.matched_axes.clone(),
             });

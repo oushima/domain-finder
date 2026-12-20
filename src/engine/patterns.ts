@@ -7,6 +7,8 @@ export interface PositionRule {
 
 export type WordOrigin = 'any' | 'dictionary' | 'invented'
 
+export type SoundFeel = 'any' | 'grounded' | 'crisp' | 'flowing'
+
 export interface PatternRules {
   contains: string[]
   excludes: string[]
@@ -18,6 +20,7 @@ export interface PatternRules {
   singleWordOnly: boolean
   realWordsOnly: boolean
   wordOrigin: WordOrigin
+  soundFeel: SoundFeel
   dnaMatch: boolean
   lettersOnly: boolean
   pronounceableOnly: boolean
@@ -36,11 +39,111 @@ export function createEmptyRules(): PatternRules {
     singleWordOnly: false,
     realWordsOnly: false,
     wordOrigin: 'any',
+    soundFeel: 'any',
     dnaMatch: false,
     lettersOnly: false,
     pronounceableOnly: false,
     wildcard: '',
   }
+}
+
+const FAIRY_SUBSTRINGS = [
+  'fairy',
+  'pixie',
+  'sparkle',
+  'twinkle',
+  'flutter',
+  'whim',
+  'doodle',
+  'giggle',
+  'cuddle',
+  'fluff',
+  'bubble',
+  'petal',
+  'bloom',
+  'peppy',
+  'zippy',
+  'jolly',
+  'mirth',
+  'wisp',
+]
+
+const FAIRY_ENDINGS = ['elle', 'ella', 'ette', 'etta', 'illy', 'ily', 'itty', 'bitty', 'ina', 'ini']
+const STRONG_CONSONANTS = new Set([
+  'c',
+  'k',
+  'd',
+  't',
+  'g',
+  'r',
+  'v',
+  'x',
+  'n',
+  'm',
+  'b',
+  'p',
+  's',
+  'z',
+])
+const SOFT_FLOW_CHARS = new Set(['a', 'e', 'i', 'o', 'u', 'l', 'm', 'n', 'r', 's', 'v', 'h'])
+
+/**
+ * Classifies whether a domain stem fits a requested phonetic sound character:
+ * - `grounded`: weighty, classic, non-fairy (avoids diminutive/whimsical endings & ultra-airy clusters)
+ * - `crisp`: punchy, high-clarity consonant cadence (4-9 chars)
+ * - `flowing`: smooth, vowel-rich, melodic cadence
+ */
+export function matchesSoundFeel(stem: string, feel: SoundFeel): boolean {
+  if (feel === 'any') return true
+  const s = stem.trim().toLowerCase()
+  if (s.length < 3) return false
+
+  let letters = 0
+  let vowels = 0
+  let strong = 0
+  let flow = 0
+  let maxConsecV = 0
+  let curV = 0
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]
+    if (ch < 'a' || ch > 'z') continue
+    letters++
+    if (isVowel(ch)) {
+      vowels++
+      curV++
+      if (curV > maxConsecV) maxConsecV = curV
+    } else {
+      curV = 0
+      if (STRONG_CONSONANTS.has(ch)) strong++
+    }
+    if (SOFT_FLOW_CHARS.has(ch)) flow++
+  }
+  if (letters === 0) return false
+  const consRatio = (letters - vowels) / letters
+
+  if (feel === 'grounded') {
+    if (FAIRY_SUBSTRINGS.some((sub) => s.includes(sub))) return false
+    if (FAIRY_ENDINGS.some((end) => s.endsWith(end))) return false
+    if (
+      s.endsWith('ie') ||
+      s.endsWith('ey') ||
+      s.endsWith('zy') ||
+      s.endsWith('isy') ||
+      s.endsWith('osy')
+    ) {
+      return false
+    }
+    if (maxConsecV >= 3) return false
+    return strong >= 2 && consRatio >= 0.42
+  }
+
+  if (feel === 'crisp') {
+    if (s.length < 4 || s.length > 9) return false
+    return strong >= 2 && consRatio >= 0.48 && maxConsecV <= 2
+  }
+
+  // flowing
+  return vowels >= 2 && flow / letters >= 0.65 && consRatio <= 0.62
 }
 
 export function resolveWordOrigin(rules: PatternRules): WordOrigin {
@@ -110,6 +213,7 @@ export function countActiveRules(rules: PatternRules): number {
   if (rules.lettersOnly) count++
   if (rules.pronounceableOnly) count++
   if (resolveWordOrigin(rules) !== 'any') count++
+  if (rules.soundFeel && rules.soundFeel !== 'any') count++
   if (rules.dnaMatch) count++
   return count
 }
@@ -160,6 +264,9 @@ export function matchesRules(stem: string, rules: PatternRules, isSingleWord: bo
   }
   if (rules.lettersOnly && !LETTERS_ONLY.test(s)) return false
   if (rules.pronounceableOnly && !isPronounceable(s)) return false
+  if (rules.soundFeel && rules.soundFeel !== 'any' && !matchesSoundFeel(s, rules.soundFeel)) {
+    return false
+  }
 
   const sw = rules.startsWith.trim().toLowerCase()
   if (sw && !s.startsWith(sw)) return false

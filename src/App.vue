@@ -46,6 +46,7 @@ import {
   resolveWordOrigin,
   sanitizeStem,
   type PatternRules,
+  type SoundFeel,
   type WordOrigin,
 } from './engine/patterns'
 import { runDomainScan, type DomainResult } from './engine/scanner'
@@ -348,6 +349,21 @@ const activeRuleChips = computed<ActiveChip[]>(() => {
       label: t.value.patterns.chipInventedWords,
       remove: () => {
         rules.value.wordOrigin = 'any'
+        triggerScan()
+      },
+    })
+  }
+  if (r.soundFeel && r.soundFeel !== 'any') {
+    const labelMap: Record<Exclude<SoundFeel, 'any'>, string> = {
+      grounded: t.value.similarity.feelGrounded,
+      crisp: t.value.similarity.feelCrisp,
+      flowing: t.value.similarity.feelFlowing,
+    }
+    chips.push({
+      id: `feel-${r.soundFeel}`,
+      label: labelMap[r.soundFeel],
+      remove: () => {
+        rules.value.soundFeel = 'any'
         triggerScan()
       },
     })
@@ -889,6 +905,11 @@ function onUpdateSimilarityScope(next: SimilarityLangScope): void {
   }
 }
 
+function onUpdateSoundFeel(next: SoundFeel): void {
+  rules.value.soundFeel = next
+  void triggerScan(true)
+}
+
 function toggleSave(item: DomainResult): void {
   const exists = shortlist.value.some((s) => s.domain === item.domain)
   if (exists) {
@@ -1427,11 +1448,13 @@ onBeforeUnmount(() => {
           <SimilarityMenu
             :axes="similarityAxes"
             :scope="similarityScope"
+            :sound-feel="rules.soundFeel"
             :selected-languages="selectedLanguages"
             :has-query="Boolean(query.trim())"
             full-width-mobile
             @update:axes="onUpdateSimilarityAxes"
             @update:scope="onUpdateSimilarityScope"
+            @update:sound-feel="onUpdateSoundFeel"
           />
 
           <!-- Multi-Select Tone & World Languages Selector -->

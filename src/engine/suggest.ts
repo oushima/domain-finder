@@ -898,10 +898,16 @@ export function generateCandidates(
     }
   }
 
-  // 1b. Dedicated Look / Sound / Meaning similarity matches (ranked across selected or all 78 languages)
-  if (primarySeed && options.similarMatches && options.similarMatches.length > 0 && !inventedOnly) {
+  // 1b. Dedicated Look / Sound / Meaning similarity matches (single or multi-seed)
+  if (
+    rawTokens.length > 0 &&
+    options.similarMatches &&
+    options.similarMatches.length > 0 &&
+    !inventedOnly
+  ) {
     const simPool =
       wave === 0 ? options.similarMatches : rotateArray(options.similarMatches, wave * 29)
+    const hintSeed = primarySeed || sanitizeStem(rawTokens[0])
     for (const m of simPool) {
       if (out.length >= limit) break
       const primaryRel = m.matchedAxes.includes('meaning')
@@ -917,7 +923,7 @@ export function generateCandidates(
         relation: primaryRel,
         vibe: resolvedVibe,
         dnaScore: m.compositeScore,
-        matchHint: primarySeed,
+        matchHint: hintSeed,
         language: m.language,
         similarityAxes: m.matchedAxes,
       })

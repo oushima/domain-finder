@@ -1,31 +1,36 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use futures::future::join_all;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::currency::CurrencyConverter;
-use crate::definitions::{DefinitionCache, lookup_word_definition};
+use crate::definitions::{DefinitionCache, WordDefinition, lookup_word_definition};
 use crate::dictionaries::DictionaryStore;
 use crate::error::{Result, SolarisError};
 use crate::handles::check_handles;
 use crate::languages::world_languages;
-use crate::patterns::{PatternRules, extract_explicit_tld, sanitize_stem};
+use crate::patterns::{
+    PatternRules, SoundFeel, extract_explicit_tld, matches_sound_feel, sanitize_stem,
+};
 use crate::scanner::{AvailabilityStatus, CheckOutcome, DomainScanner};
 use crate::similarity::{
-    SimilarityAxis, SimilarityCloudCache, SimilarityLangScope, fetch_remote_similarity_cloud,
-    rank_similar_words,
+    SimilarityAxis, SimilarityCloudCache, SimilarityLangScope, fetch_multi_seed_similarity_cloud,
+    rank_similar_words_multi,
 };
 use crate::suggest::{
-    GenerateParams, ReasonCode, RelationKind, StyleTone, find_domain_hacks, generate_candidates,
-    score_candidate,
+    GenerateParams, ReasonCode, StyleTone, find_domain_hacks, generate_candidates, score_candidate,
 };
 use crate::tlds::{DEFAULT_TLDS, supported_tlds};
 
 pub const SERVER_NAME: &str = "solaris-mcp";
 pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const PROTOCOL_VERSION: &str = "2024-11-05";
+
+const DEFAULT_MAX_RESULTS: usize = 20;
+const HARD_MAX_RESULTS: usize = 50;
 
 /// Shared application state for the Solaris MCP server.
 #[derive(Debug, Clone)]
@@ -120,7 +125,7 @@ impl SolarisServer {
                             "name": SERVER_NAME,
                             "version": SERVER_VERSION
                         },
-                        "instructions": "Solaris Domain Finder MCP server. Check live domain availability (RDAP + TCP WHOIS + DoH), filter with letter/position/wildcard rules, discover similar looking/sounding/meaning words across 78 languages, inspect DNS/RDAP records, look up dictionary definitions, find domain hacks, check social/developer handles, and convert wholesale pricing to 160+ currencies."
+                        "instructions": "Solaris MCP: compact-JSON domain availability scanner (DoH+RDAP+WHOIS), pattern/letter-position rules, sound_feel (grounded/crisp/flowing), multi-seed Look/Sound/Meaning similarity across 78 languages, deep DNS/RDAP inspection, dictionary definitions, domain hacks, handles, and currency conversion."
                     }),
                 ))
             }
@@ -142,13 +147,14 @@ impl SolarisServer {
                     .unwrap_or_else(|| json!({}));
                 match self.call_tool(name, args).await {
                     Ok(value) => {
-                        let text = serde_json::to_string_pretty(&value)
-                            .unwrap_or_else(|_| value.to_string());
+                        // Compact single-line JSON with zero duplicate structuredContent payload
+                        // for maximum token efficiency without losing any fields or accuracy.
+                        let text =
+                            serde_json::to_string(&value).unwrap_or_else(|_| value.to_string());
                         Some(json_rpc_result(
                             &id,
                             &json!({
                                 "content": [{ "type": "text", "text": text }],
-                                "structuredContent": value,
                                 "isError": false
                             }),
                         ))
@@ -172,13 +178,13 @@ impl SolarisServer {
                         {
                             "uri": "solaris://tlds",
                             "name": "Supported TLDs & Wholesale Pricing",
-                            "description": "Catalog of supported domain extensions with estimated wholesale/renewal USD prices, prestige weights, RDAP endpoints, and WHOIS hosts.",
+                            "description": "Compact catalog of supported TLDs with estimated wholesale USD prices and weights.",
                             "mimeType": "application/json"
                         },
                         {
                             "uri": "solaris://languages",
                             "name": "78 World Languages & Dictionary Index",
-                            "description": "Catalog of all 78 supported world languages with ISO codes, English/native names, and local dictionary word counts.",
+                            "description": "Compact list of all 78 supported languages with dictionary word counts.",
                             "mimeType": "application/json"
                         }
                     ]
@@ -213,7 +219,18 @@ impl SolarisServer {
     pub fn read_resource(&self, uri: &str) -> Result<Value> {
         match uri {
             "solaris://tlds" => {
-                let text = serde_json::to_string_pretty(&supported_tlds())?;
+                let compact: Vec<Value> = supported_tlds()
+                    .into_iter()
+                    .map(|t| {
+                        json!({
+                            "ext": t.ext,
+                            "cat": t.category,
+                            "usd": t.wholesale_usd,
+                            "w": t.prestige_weight
+                        })
+                    })
+                    .collect();
+                let text = serde_json::to_string(&compact)?;
                 Ok(json!({
                     "uri": uri,
                     "mimeType": "application/json",
@@ -222,19 +239,18 @@ impl SolarisServer {
             }
             "solaris://languages" => {
                 let counts = self.dicts.word_counts();
-                let list: Vec<Value> = world_languages()
+                let list: Vec<String> = world_languages()
                     .iter()
                     .map(|l| {
-                        json!({
-                            "code": l.code,
-                            "english_name": l.english_name,
-                            "native_name": l.native_name,
-                            "flag": l.flag,
-                            "dictionary_words": counts.get(&l.code).copied().unwrap_or(l.roots.len())
-                        })
+                        let n = counts.get(&l.code).copied().unwrap_or(l.roots.len());
+                        if l.native_name.eq_ignore_ascii_case(&l.english_name) {
+                            format!("{}:{} [{}]", l.code, l.english_name, n)
+                        } else {
+                            format!("{}:{}/{} [{}]", l.code, l.english_name, l.native_name, n)
+                        }
                     })
                     .collect();
-                let text = serde_json::to_string_pretty(&list)?;
+                let text = serde_json::to_string(&list)?;
                 Ok(json!({
                     "uri": uri,
                     "mimeType": "application/json",
@@ -269,6 +285,8 @@ impl SolarisServer {
             tlds: Vec<String>,
             #[serde(default)]
             currency: Option<String>,
+            #[serde(default)]
+            available_only: bool,
         }
         let input: Input = serde_json::from_value(args)
             .map_err(|e| SolarisError::InvalidArgument(e.to_string()))?;
@@ -308,22 +326,50 @@ impl SolarisServer {
 
         let outcomes = self.scanner.check_batch(pairs, 10).await;
         let currency = input.currency.as_deref().unwrap_or("USD");
-        let results = self.attach_prices(outcomes, currency).await;
-        let available = results
+        let checked = outcomes.len();
+        let available = outcomes
             .iter()
-            .filter(|r| r.get("status").and_then(Value::as_str) == Some("available"))
+            .filter(|o| o.status == AvailabilityStatus::Available)
             .count();
-        let taken = results
+        let taken = outcomes
             .iter()
-            .filter(|r| r.get("status").and_then(Value::as_str) == Some("taken"))
+            .filter(|o| o.status == AvailabilityStatus::Taken)
             .count();
 
+        let filtered: Vec<CheckOutcome> = if input.available_only {
+            outcomes
+                .into_iter()
+                .filter(|o| o.status == AvailabilityStatus::Available)
+                .take(HARD_MAX_RESULTS)
+                .collect()
+        } else {
+            outcomes.into_iter().take(HARD_MAX_RESULTS).collect()
+        };
+
+        let mut rows = Vec::with_capacity(filtered.len());
+        for o in filtered {
+            let conv = self
+                .currency
+                .convert(&self.client, o.wholesale_usd, currency)
+                .await;
+            rows.push(CompactCheckRow {
+                domain: o.domain,
+                status: o.status,
+                source: o.source,
+                price: if o.status == AvailabilityStatus::Taken {
+                    None
+                } else {
+                    Some(conv.formatted)
+                },
+                registrar: o.registrar,
+            });
+        }
+
         Ok(json!({
-            "checked": results.len(),
+            "checked": checked,
             "available": available,
             "taken": taken,
-            "currency": currency.to_ascii_uppercase(),
-            "results": results
+            "results": rows
         }))
     }
 
@@ -337,14 +383,26 @@ impl SolarisServer {
             languages: Vec<String>,
             similarity_axes: Vec<SimilarityAxis>,
             similarity_scope: SimilarityLangScope,
+            sound_feel: Option<SoundFeel>,
             rules: PatternRules,
             availability: Option<String>,
+            include_taken: bool,
+            include_definitions: bool,
             sort_by: Option<String>,
+            /// Internal scan pool depth (5-300). Higher scans deeper into dictionaries for rare .com wins without bloating output tokens.
             limit: Option<usize>,
+            /// Max result rows returned in the MCP response (1-50, default 20) to guarantee tight token usage.
+            max_results: Option<usize>,
             currency: Option<String>,
         }
-        let input: Input = serde_json::from_value(args)
+        let mut input: Input = serde_json::from_value(args)
             .map_err(|e| SolarisError::InvalidArgument(e.to_string()))?;
+
+        if let Some(feel) = input.sound_feel
+            && input.rules.sound_feel == SoundFeel::Any
+        {
+            input.rules.sound_feel = feel;
+        }
 
         let mut tlds = if input.tlds.is_empty() {
             DEFAULT_TLDS.iter().map(|s| (*s).to_string()).collect()
@@ -357,16 +415,28 @@ impl SolarisServer {
             tlds.insert(0, explicit);
         }
 
-        let limit = input.limit.unwrap_or(60).clamp(5, 160);
         let prefer_com = tlds
             .iter()
             .any(|t| matches!(t.as_str(), "com" | "net" | "org" | "co"));
-        let primary_seed = if !input.query.contains(',') && !input.query.contains('\n') {
-            sanitize_stem(&input.query)
+        let default_scan = if tlds.len() == 1 && prefer_com {
+            160
         } else {
-            String::new()
+            100
         };
-        let use_similarity = !input.similarity_axes.is_empty() && primary_seed.len() >= 2;
+        let scan_limit = input.limit.unwrap_or(default_scan).clamp(5, 300);
+        let max_results = input
+            .max_results
+            .unwrap_or(DEFAULT_MAX_RESULTS)
+            .clamp(1, HARD_MAX_RESULTS);
+
+        let seed_tokens: Vec<String> = input
+            .query
+            .split([',', ';', '\n'])
+            .map(sanitize_stem)
+            .filter(|s| s.len() >= 2)
+            .take(4)
+            .collect();
+        let use_similarity = !input.similarity_axes.is_empty() && !seed_tokens.is_empty();
         let use_all_langs = use_similarity && input.similarity_scope == SimilarityLangScope::All;
 
         let sim_target_langs: Vec<String> = if use_similarity && !use_all_langs {
@@ -383,35 +453,43 @@ impl SolarisServer {
 
         let dicts_for_scan = self.dicts.load_for_scan(&input.languages);
         let similar_matches = if use_similarity {
-            let cloud = fetch_remote_similarity_cloud(
+            let cloud = fetch_multi_seed_similarity_cloud(
                 &self.client,
                 &self.sim_cache,
-                &primary_seed,
+                &seed_tokens,
                 &input.similarity_axes,
                 need_multi,
             )
             .await;
-            if use_all_langs {
+            let raw_matches = if use_all_langs {
                 let all_dicts = self.dicts.load_all_languages_core();
-                rank_similar_words(
-                    &primary_seed,
+                rank_similar_words_multi(
+                    &seed_tokens,
                     &input.similarity_axes,
                     &all_dicts,
                     None,
                     Some(&cloud),
-                    limit + 40,
+                    scan_limit + 80,
                 )
             } else {
                 let sim_dicts = self.dicts.load_for_scan(&sim_target_langs);
                 let allow: HashSet<String> = sim_target_langs.into_iter().collect();
-                rank_similar_words(
-                    &primary_seed,
+                rank_similar_words_multi(
+                    &seed_tokens,
                     &input.similarity_axes,
                     &sim_dicts,
                     Some(&allow),
                     Some(&cloud),
-                    limit + 40,
+                    scan_limit + 80,
                 )
+            };
+            if input.rules.sound_feel == SoundFeel::Any {
+                raw_matches
+            } else {
+                raw_matches
+                    .into_iter()
+                    .filter(|m| matches_sound_feel(&m.stem, input.rules.sound_feel))
+                    .collect()
             }
         } else {
             Vec::new()
@@ -422,7 +500,7 @@ impl SolarisServer {
             tones: &input.tones,
             languages: &input.languages,
             rules: &input.rules,
-            limit,
+            limit: scan_limit,
             prefer_com_available: prefer_com,
             dictionaries: &dicts_for_scan,
             dict_store: &self.dicts,
@@ -441,8 +519,6 @@ impl SolarisServer {
                         score: 88,
                         reasons: vec![ReasonCode::DomainHack, ReasonCode::SingleWord],
                         is_exact: false,
-                        is_single_word: true,
-                        relation: RelationKind::Hack,
                         language: None,
                     });
                 }
@@ -467,8 +543,6 @@ impl SolarisServer {
                         score,
                         reasons,
                         is_exact: cand.is_exact,
-                        is_single_word: cand.is_single_word,
-                        relation: cand.relation,
                         language: cand.language.clone(),
                     });
                 }
@@ -482,32 +556,22 @@ impl SolarisServer {
         let outcomes = self.scanner.check_batch(pairs, 10).await;
         let currency = input.currency.as_deref().unwrap_or("USD");
 
-        let mut combined: Vec<RankedDomain> = Vec::with_capacity(outcomes.len());
+        let mut combined: Vec<RankedRowInternal> = Vec::with_capacity(outcomes.len());
         for (meta, outcome) in jobs.into_iter().zip(outcomes) {
-            let converted = self
-                .currency
-                .convert(&self.client, outcome.wholesale_usd, currency)
-                .await;
-            combined.push(RankedDomain {
+            combined.push(RankedRowInternal {
                 domain: outcome.domain,
                 stem: meta.stem,
-                tld: meta.tld,
                 status: outcome.status,
                 source: outcome.source,
                 score: meta.score,
                 reasons: meta.reasons,
                 is_exact: meta.is_exact,
-                is_single_word: meta.is_single_word,
-                relation: meta.relation,
                 language: meta.language,
                 registrar: outcome.registrar,
                 wholesale_usd: outcome.wholesale_usd,
-                price_formatted: converted.formatted,
-                latency_ms: outcome.latency_ms,
             });
         }
 
-        let avail_filter = input.availability.as_deref().unwrap_or("all");
         let total_checked = combined.len();
         let total_available = combined
             .iter()
@@ -542,55 +606,121 @@ impl SolarisServer {
             }
         });
 
-        let top_picks: Vec<&RankedDomain> = combined
-            .iter()
-            .filter(|r| r.status == AvailabilityStatus::Available)
-            .take(12)
-            .collect();
-
-        let filtered: Vec<&RankedDomain> = combined
-            .iter()
+        // Token-efficient projection: by default return exact matches + available hits;
+        // only include taken rows when explicitly requested (`availability: "taken"` or `include_taken: true`).
+        let avail_filter = input.availability.as_deref().unwrap_or("all");
+        let projected: Vec<RankedRowInternal> = combined
+            .into_iter()
             .filter(|r| match avail_filter {
                 "available" => r.status == AvailabilityStatus::Available,
                 "taken" => r.status == AvailabilityStatus::Taken,
-                _ => true,
+                _ => input.include_taken || r.status == AvailabilityStatus::Available || r.is_exact,
             })
+            .take(max_results)
             .collect();
 
+        // Optionally fetch concise 1-line dictionary definitions in parallel for projected rows
+        let defs: Vec<Option<String>> = if input.include_definitions && !projected.is_empty() {
+            let futs = projected.iter().map(|row| {
+                let mut pref = Vec::new();
+                if let Some(l) = &row.language {
+                    pref.push(l.clone());
+                }
+                for l in &input.languages {
+                    if !pref.contains(l) {
+                        pref.push(l.clone());
+                    }
+                }
+                let client = self.client.clone();
+                let cache = self.def_cache.clone();
+                let stem = row.stem.clone();
+                async move {
+                    lookup_word_definition(&client, &cache, &stem, &pref)
+                        .await
+                        .and_then(|d| summarize_def(&d))
+                }
+            });
+            join_all(futs).await
+        } else {
+            vec![None; projected.len()]
+        };
+
+        let mut results = Vec::with_capacity(projected.len());
+        for (row, def) in projected.into_iter().zip(defs) {
+            let price = if row.status == AvailabilityStatus::Taken {
+                None
+            } else {
+                Some(
+                    self.currency
+                        .convert(&self.client, row.wholesale_usd, currency)
+                        .await
+                        .formatted,
+                )
+            };
+            results.push(CompactDomainRow {
+                domain: row.domain,
+                status: row.status,
+                score: row.score,
+                price,
+                lang: row.language,
+                reasons: row.reasons,
+                def,
+                registrar: if row.status == AvailabilityStatus::Taken {
+                    row.registrar
+                } else {
+                    None
+                },
+                exact: if row.is_exact { Some(true) } else { None },
+                source: row.source,
+            });
+        }
+
         Ok(json!({
-            "query": input.query,
             "checked": total_checked,
             "available": total_available,
             "taken": total_taken,
-            "currency": currency.to_ascii_uppercase(),
-            "top_picks": top_picks,
-            "results": filtered
+            "returned": results.len(),
+            "results": results
         }))
     }
 
     async fn tool_find_similar_words(&self, args: Value) -> Result<Value> {
-        #[derive(Deserialize)]
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
         struct Input {
             seed: String,
-            #[serde(default)]
+            seeds: Vec<String>,
             axes: Vec<SimilarityAxis>,
-            #[serde(default)]
             scope: SimilarityLangScope,
-            #[serde(default)]
             languages: Vec<String>,
-            #[serde(default)]
+            sound_feel: SoundFeel,
             limit: Option<usize>,
-            #[serde(default)]
+            max_results: Option<usize>,
             check_availability: bool,
-            #[serde(default)]
+            available_only: bool,
+            include_definitions: bool,
             tlds: Vec<String>,
         }
         let input: Input = serde_json::from_value(args)
             .map_err(|e| SolarisError::InvalidArgument(e.to_string()))?;
-        let seed = sanitize_stem(&input.seed);
-        if seed.len() < 2 {
+
+        let mut seed_list: Vec<String> = Vec::new();
+        for s in &input.seeds {
+            let st = sanitize_stem(s);
+            if st.len() >= 2 && !seed_list.contains(&st) {
+                seed_list.push(st);
+            }
+        }
+        for part in input.seed.split([',', ';', '\n']) {
+            let st = sanitize_stem(part);
+            if st.len() >= 2 && !seed_list.contains(&st) {
+                seed_list.push(st);
+            }
+        }
+        seed_list.truncate(4);
+        if seed_list.is_empty() {
             return Err(SolarisError::InvalidArgument(
-                "seed must be at least 2 alphanumeric characters".to_string(),
+                "provide at least one seed word (2+ letters) in `seed` or `seeds`".to_string(),
             ));
         }
 
@@ -603,7 +733,11 @@ impl SolarisServer {
         } else {
             input.axes
         };
-        let limit = input.limit.unwrap_or(40).clamp(5, 150);
+        let pool_limit = input.limit.unwrap_or(140).clamp(10, 260);
+        let max_results = input
+            .max_results
+            .unwrap_or(DEFAULT_MAX_RESULTS)
+            .clamp(1, HARD_MAX_RESULTS);
         let use_all = input.scope == SimilarityLangScope::All;
         let target_langs: Vec<String> = if use_all {
             Vec::new()
@@ -614,43 +748,125 @@ impl SolarisServer {
         };
         let need_multi = use_all || target_langs.iter().any(|c| c != "en");
 
-        let cloud =
-            fetch_remote_similarity_cloud(&self.client, &self.sim_cache, &seed, &axes, need_multi)
-                .await;
+        let cloud = fetch_multi_seed_similarity_cloud(
+            &self.client,
+            &self.sim_cache,
+            &seed_list,
+            &axes,
+            need_multi,
+        )
+        .await;
 
-        let matches = if use_all {
+        let mut matches = if use_all {
             let all_dicts = self.dicts.load_all_languages_core();
-            rank_similar_words(&seed, &axes, &all_dicts, None, Some(&cloud), limit)
+            rank_similar_words_multi(
+                &seed_list,
+                &axes,
+                &all_dicts,
+                None,
+                Some(&cloud),
+                pool_limit,
+            )
         } else {
             let dicts = self.dicts.load_for_scan(&target_langs);
-            let allow: HashSet<String> = target_langs.into_iter().collect();
-            rank_similar_words(&seed, &axes, &dicts, Some(&allow), Some(&cloud), limit)
+            let allow: HashSet<String> = target_langs.iter().cloned().collect();
+            rank_similar_words_multi(
+                &seed_list,
+                &axes,
+                &dicts,
+                Some(&allow),
+                Some(&cloud),
+                pool_limit,
+            )
         };
 
-        let availability = if input.check_availability {
-            let tlds = if input.tlds.is_empty() {
-                vec!["com".to_string(), "dev".to_string(), "ai".to_string()]
-            } else {
-                normalize_tlds(&input.tlds)
-            };
+        if input.sound_feel != SoundFeel::Any {
+            matches.retain(|m| matches_sound_feel(&m.stem, input.sound_feel));
+        }
+
+        let tlds = if input.tlds.is_empty() {
+            vec!["com".to_string()]
+        } else {
+            normalize_tlds(&input.tlds)
+        };
+
+        // Optional live availability check across deep match pool
+        let avail_map: std::collections::HashMap<String, CheckOutcome> = if input.check_availability
+        {
             let pairs: Vec<(String, String)> = matches
                 .iter()
-                .take(30)
+                .take(pool_limit.min(140))
                 .enumerate()
                 .map(|(i, m)| (m.stem.clone(), tlds[i % tlds.len()].clone()))
                 .collect();
-            Some(self.scanner.check_batch(pairs, 10).await)
+            let outcomes = self.scanner.check_batch(pairs, 10).await;
+            outcomes.into_iter().map(|o| (o.stem.clone(), o)).collect()
         } else {
-            None
+            std::collections::HashMap::new()
         };
 
+        let checked_count = avail_map.len();
+        let available_count = avail_map
+            .values()
+            .filter(|o| o.status == AvailabilityStatus::Available)
+            .count();
+
+        let projected: Vec<_> = matches
+            .into_iter()
+            .filter(|m| {
+                if !input.check_availability || !input.available_only {
+                    return true;
+                }
+                avail_map
+                    .get(&m.stem)
+                    .is_some_and(|o| o.status == AvailabilityStatus::Available)
+            })
+            .take(max_results)
+            .collect();
+
+        let defs: Vec<Option<String>> = if input.include_definitions && !projected.is_empty() {
+            let futs = projected.iter().map(|m| {
+                let mut pref = Vec::new();
+                if let Some(l) = &m.language {
+                    pref.push(l.clone());
+                }
+                let client = self.client.clone();
+                let cache = self.def_cache.clone();
+                let stem = m.stem.clone();
+                async move {
+                    lookup_word_definition(&client, &cache, &stem, &pref)
+                        .await
+                        .and_then(|d| summarize_def(&d))
+                }
+            });
+            join_all(futs).await
+        } else {
+            vec![None; projected.len()]
+        };
+
+        let rows: Vec<CompactSimilarRow> = projected
+            .into_iter()
+            .zip(defs)
+            .map(|(m, def)| {
+                let chk = avail_map.get(&m.stem);
+                CompactSimilarRow {
+                    stem: m.stem,
+                    score: m.composite_score,
+                    axes: m.matched_axes,
+                    lang: m.language,
+                    domain: chk.map(|c| c.domain.clone()),
+                    status: chk.map(|c| c.status),
+                    def,
+                }
+            })
+            .collect();
+
         Ok(json!({
-            "seed": seed,
-            "axes": axes,
-            "scope": input.scope,
-            "count": matches.len(),
-            "matches": matches,
-            "availability_checks": availability
+            "seeds": seed_list,
+            "checked": checked_count,
+            "available": available_count,
+            "returned": rows.len(),
+            "matches": rows
         }))
     }
 
@@ -688,15 +904,27 @@ impl SolarisServer {
             .currency
             .convert(&self.client, outcome.wholesale_usd, currency)
             .await;
-        let hacks = find_domain_hacks(&stem);
-        let handles = check_handles(&self.client, &stem, false).await;
+        let hacks: Vec<String> = find_domain_hacks(&stem)
+            .into_iter()
+            .map(|h| h.domain)
+            .collect();
+
+        let compact_def = definition.map(|d| compact_definition(&d, 2));
 
         Ok(json!({
-            "inspection": outcome,
-            "price": price,
-            "definition": definition,
-            "domain_hacks": hacks,
-            "handles": handles
+            "domain": outcome.domain,
+            "status": outcome.status,
+            "source": outcome.source,
+            "price": price.formatted,
+            "registrar": outcome.registrar,
+            "created": outcome.created_at,
+            "expires": outcome.expires_at,
+            "ns": outcome.nameservers.into_iter().take(4).collect::<Vec<_>>(),
+            "a": outcome.a_records.into_iter().take(4).collect::<Vec<_>>(),
+            "mx": outcome.mx_records.into_iter().take(3).collect::<Vec<_>>(),
+            "txt": outcome.txt_records.into_iter().take(2).map(|t| truncate_chars(&t, 120)).collect::<Vec<_>>(),
+            "definition": compact_def,
+            "hacks": hacks
         }))
     }
 
@@ -725,7 +953,7 @@ impl SolarisServer {
         Ok(json!({
             "word": stem,
             "found": def.is_some(),
-            "definition": def
+            "definition": def.map(|d| compact_definition(&d, 3))
         }))
     }
 
@@ -744,14 +972,19 @@ impl SolarisServer {
                 .iter()
                 .map(|h| (h.stem.clone(), h.tld.clone()))
                 .collect();
-            Some(self.scanner.check_batch(pairs, 6).await)
+            let res = self.scanner.check_batch(pairs, 6).await;
+            Some(
+                res.into_iter()
+                    .map(|o| json!({ "domain": o.domain, "status": o.status }))
+                    .collect::<Vec<_>>(),
+            )
         } else {
             None
         };
         Ok(json!({
             "word": sanitize_stem(&input.word),
-            "hacks": hacks,
-            "availability_checks": checks
+            "hacks": hacks.into_iter().map(|h| h.domain).collect::<Vec<_>>(),
+            "checks": checks
         }))
     }
 
@@ -773,7 +1006,6 @@ impl SolarisServer {
         let handles = check_handles(&self.client, &stem, input.probe).await;
         Ok(json!({
             "stem": stem,
-            "probed": input.probe,
             "handles": handles
         }))
     }
@@ -784,6 +1016,7 @@ impl SolarisServer {
         struct Input {
             category: Option<String>,
             currency: Option<String>,
+            verbose: bool,
         }
         let input: Input = serde_json::from_value(args).unwrap_or_default();
         let currency = input.currency.as_deref().unwrap_or("USD");
@@ -804,15 +1037,22 @@ impl SolarisServer {
                 .currency
                 .convert(&self.client, t.wholesale_usd, currency)
                 .await;
-            list.push(json!({
-                "ext": t.ext,
-                "category": cat_str,
-                "wholesale_usd": t.wholesale_usd,
-                "price_formatted": conv.formatted,
-                "prestige_weight": t.prestige_weight,
-                "rdap_base": t.rdap_base,
-                "whois_host": t.whois_host
-            }));
+            if input.verbose {
+                list.push(json!({
+                    "ext": t.ext,
+                    "cat": cat_str,
+                    "price": conv.formatted,
+                    "weight": t.prestige_weight,
+                    "rdap": t.rdap_base,
+                    "whois": t.whois_host
+                }));
+            } else {
+                list.push(json!({
+                    "ext": t.ext,
+                    "cat": cat_str,
+                    "price": conv.formatted
+                }));
+            }
         }
         Ok(json!({
             "currency": currency.to_ascii_uppercase(),
@@ -828,7 +1068,7 @@ impl SolarisServer {
             .map(|s| s.trim().to_ascii_lowercase())
             .unwrap_or_default();
         let counts = self.dicts.word_counts();
-        let languages: Vec<Value> = world_languages()
+        let languages: Vec<String> = world_languages()
             .iter()
             .filter(|l| {
                 search.is_empty()
@@ -838,18 +1078,17 @@ impl SolarisServer {
                     || l.keywords.to_ascii_lowercase().contains(&search)
             })
             .map(|l| {
-                json!({
-                    "code": l.code,
-                    "english_name": l.english_name,
-                    "native_name": l.native_name,
-                    "flag": l.flag,
-                    "dictionary_words": counts.get(&l.code).copied().unwrap_or(l.roots.len())
-                })
+                let n = counts.get(&l.code).copied().unwrap_or(l.roots.len());
+                if l.native_name.eq_ignore_ascii_case(&l.english_name) {
+                    format!("{}:{} [{}]", l.code, l.english_name, n)
+                } else {
+                    format!("{}:{}/{} [{}]", l.code, l.english_name, l.native_name, n)
+                }
             })
             .collect();
         json!({
             "count": languages.len(),
-            "dicts_loaded_from_disk": self.dicts.dicts_dir().is_some(),
+            "dicts_on_disk": self.dicts.dicts_dir().is_some(),
             "languages": languages
         })
     }
@@ -868,24 +1107,54 @@ impl SolarisServer {
             .await;
         Ok(serde_json::to_value(converted)?)
     }
+}
 
-    async fn attach_prices(&self, outcomes: Vec<CheckOutcome>, currency: &str) -> Vec<Value> {
-        let mut out = Vec::with_capacity(outcomes.len());
-        for item in outcomes {
-            let conv = self
-                .currency
-                .convert(&self.client, item.wholesale_usd, currency)
-                .await;
-            let mut val = serde_json::to_value(&item).unwrap_or_else(|_| json!({}));
-            if let Some(obj) = val.as_object_mut() {
-                obj.insert("price_formatted".to_string(), json!(conv.formatted));
-                obj.insert("price_currency".to_string(), json!(conv.currency));
-                obj.insert("price_amount".to_string(), json!(conv.amount));
-            }
-            out.push(val);
-        }
-        out
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        return s.to_string();
     }
+    let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+fn summarize_def(def: &WordDefinition) -> Option<String> {
+    let first = def.senses.first()?;
+    let pos = if first.part_of_speech.is_empty() {
+        String::new()
+    } else {
+        format!("({}) ", first.part_of_speech)
+    };
+    Some(truncate_chars(&format!("{pos}{}", first.definition), 115))
+}
+
+fn compact_definition(def: &WordDefinition, max_senses: usize) -> Value {
+    let senses: Vec<String> = def
+        .senses
+        .iter()
+        .take(max_senses)
+        .map(|s| {
+            let pos = if s.part_of_speech.is_empty() {
+                String::new()
+            } else {
+                format!("({}) ", s.part_of_speech)
+            };
+            truncate_chars(&format!("{pos}{}", s.definition), 140)
+        })
+        .collect();
+    let mut obj = serde_json::Map::new();
+    obj.insert("lang".to_string(), json!(def.language));
+    if let Some(ph) = &def.phonetic {
+        obj.insert("phonetic".to_string(), json!(ph));
+    }
+    obj.insert("senses".to_string(), json!(senses));
+    if !def.synonyms.is_empty() {
+        obj.insert(
+            "synonyms".to_string(),
+            json!(def.synonyms.iter().take(5).collect::<Vec<_>>()),
+        );
+    }
+    Value::Object(obj)
 }
 
 fn normalize_tlds(raw: &[String]) -> Vec<String> {
@@ -909,30 +1178,66 @@ struct SearchJobMeta {
     score: u32,
     reasons: Vec<ReasonCode>,
     is_exact: bool,
-    is_single_word: bool,
-    relation: RelationKind,
     language: Option<String>,
 }
 
-#[derive(Serialize)]
-struct RankedDomain {
+struct RankedRowInternal {
     domain: String,
     stem: String,
-    tld: String,
     status: AvailabilityStatus,
     source: String,
     score: u32,
     reasons: Vec<ReasonCode>,
     is_exact: bool,
-    is_single_word: bool,
-    relation: RelationKind,
-    #[serde(skip_serializing_if = "Option::is_none")]
     language: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     registrar: Option<String>,
     wholesale_usd: f64,
-    price_formatted: String,
-    latency_ms: u64,
+}
+
+#[derive(Serialize)]
+struct CompactCheckRow {
+    domain: String,
+    status: AvailabilityStatus,
+    source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    price: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    registrar: Option<String>,
+}
+
+#[derive(Serialize)]
+struct CompactDomainRow {
+    domain: String,
+    status: AvailabilityStatus,
+    score: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    price: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lang: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    reasons: Vec<ReasonCode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    def: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    registrar: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exact: Option<bool>,
+    source: String,
+}
+
+#[derive(Serialize)]
+struct CompactSimilarRow {
+    stem: String,
+    score: u32,
+    axes: Vec<SimilarityAxis>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lang: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    domain: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<AvailabilityStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    def: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -963,61 +1268,37 @@ fn json_rpc_error(id: &Value, code: i32, message: &str) -> Value {
     })
 }
 
-/// Complete JSON Schema catalog for all 10 Solaris MCP tools.
+/// Complete, token-lean JSON Schema catalog for all 10 Solaris MCP tools.
 #[must_use]
 pub fn tool_definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "check_domains",
-            "description": "Check live domain availability for one or more exact domains (e.g. 'euphoria.com') or stems across specified TLDs using DNS-first DoH failover, paced RDAP, and direct TCP WHOIS.",
+            "description": "Check live availability (DoH+RDAP+WHOIS) for exact domains or stems across TLDs.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "domains": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "List of domains (e.g. 'solaris.dev') or stems (e.g. 'solaris') to check."
-                    },
-                    "tlds": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "TLDs to check when stems without extensions are given. Defaults to com, dev, io, ai, app, co."
-                    },
-                    "currency": {
-                        "type": "string",
-                        "description": "Optional ISO 4217 currency code for estimated wholesale pricing (e.g. USD, EUR, JPY)."
-                    }
+                    "domains": { "type": "array", "items": { "type": "string" } },
+                    "tlds": { "type": "array", "items": { "type": "string" } },
+                    "currency": { "type": "string" },
+                    "available_only": { "type": "boolean" }
                 },
                 "required": ["domains"]
             }
         }),
         json!({
             "name": "search_domains",
-            "description": "Full Solaris domain discovery and live availability scan. Supports empty-query pattern searches, letter position constraints, wildcards/CVCV masks, word origin (dictionary/invented), 78 world languages, style tones, and multi-axis Look/Sound/Meaning similarity.",
+            "description": "Full domain discovery & live availability scan. Supports empty queries, pattern/position/CVCV rules, word_origin, sound_feel (grounded/crisp/flowing), 78 languages, multi-seed Look/Sound/Meaning similarity, and optional inline definitions. Returns compact top max_results (default 20, max 50) while scanning up to 300 candidates internally.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "query": { "type": "string", "description": "Optional seed word, domain, or comma-separated stems. Leave empty to discover purely from filters." },
-                    "tlds": { "type": "array", "items": { "type": "string" }, "description": "Extensions to scan (e.g. ['com', 'dev', 'nl'])." },
-                    "tones": {
-                        "type": "array",
-                        "items": { "type": "string", "enum": ["solar", "minimal", "tech", "nature", "craft", "playful"] }
-                    },
-                    "languages": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "ISO language codes from the 78 supported languages (e.g. ['en', 'nl', 'ja'])."
-                    },
-                    "similarity_axes": {
-                        "type": "array",
-                        "items": { "type": "string", "enum": ["look", "sound", "meaning"] },
-                        "description": "Match candidates similar to query by look, sound, meaning, or any combination."
-                    },
-                    "similarity_scope": {
-                        "type": "string",
-                        "enum": ["all", "selected"],
-                        "description": "Search similarity across all 78 languages ('all') or only selected languages ('selected')."
-                    },
+                    "query": { "type": "string", "description": "Optional seed(s), comma-separated for multi-seed similarity, or empty." },
+                    "tlds": { "type": "array", "items": { "type": "string" } },
+                    "tones": { "type": "array", "items": { "type": "string", "enum": ["solar", "minimal", "tech", "nature", "craft", "playful"] } },
+                    "languages": { "type": "array", "items": { "type": "string" } },
+                    "similarity_axes": { "type": "array", "items": { "type": "string", "enum": ["look", "sound", "meaning"] } },
+                    "similarity_scope": { "type": "string", "enum": ["all", "selected"] },
+                    "sound_feel": { "type": "string", "enum": ["any", "grounded", "crisp", "flowing"], "description": "'grounded' avoids airy/fairy endings and keeps weighty classic sounds." },
                     "rules": {
                         "type": "object",
                         "properties": {
@@ -1030,7 +1311,7 @@ pub fn tool_definitions() -> Vec<Value> {
                                 "items": {
                                     "type": "object",
                                     "properties": {
-                                        "index": { "type": "integer", "description": "1-based from start (1=1st letter) or negative from end (-1=last letter)." },
+                                        "index": { "type": "integer" },
                                         "value": { "type": "string" }
                                     },
                                     "required": ["index", "value"]
@@ -1041,68 +1322,72 @@ pub fn tool_definitions() -> Vec<Value> {
                             "single_word_only": { "type": "boolean" },
                             "real_words_only": { "type": "boolean" },
                             "word_origin": { "type": "string", "enum": ["any", "dictionary", "invented"] },
+                            "sound_feel": { "type": "string", "enum": ["any", "grounded", "crisp", "flowing"] },
                             "letters_only": { "type": "boolean" },
                             "pronounceable_only": { "type": "boolean" },
-                            "wildcard": { "type": "string", "description": "Mask using ?, *, C (consonant), V (vowel)." }
+                            "wildcard": { "type": "string" }
                         }
                     },
                     "availability": { "type": "string", "enum": ["all", "available", "taken"] },
+                    "include_taken": { "type": "boolean" },
+                    "include_definitions": { "type": "boolean" },
                     "sort_by": { "type": "string", "enum": ["best", "shortest", "price"] },
-                    "limit": { "type": "integer", "description": "Max candidate stems to scan (5-160, default 60)." },
+                    "limit": { "type": "integer", "description": "Internal scan depth (5-300)." },
+                    "max_results": { "type": "integer", "description": "Max returned rows (1-50, default 20)." },
                     "currency": { "type": "string" }
                 }
             }
         }),
         json!({
             "name": "find_similar_words",
-            "description": "Find words similar to a seed word (e.g. 'euphoria') by visual look, phonetic sound, semantic meaning, or any combination across all 78 languages or specific selected languages, with optional live availability checking.",
+            "description": "Find words similar to one or more seeds by look, sound, meaning, or any mix across all 78 languages or selected languages, with optional sound_feel, live availability check, and inline definitions.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "seed": { "type": "string", "description": "Seed word to match (e.g. 'euphoria')." },
-                    "axes": {
-                        "type": "array",
-                        "items": { "type": "string", "enum": ["look", "sound", "meaning"] },
-                        "description": "One or more similarity dimensions. Defaults to all three."
-                    },
-                    "scope": { "type": "string", "enum": ["all", "selected"], "description": "'all' searches all 78 languages; 'selected' restricts to `languages`." },
-                    "languages": { "type": "array", "items": { "type": "string" }, "description": "Language codes when scope is 'selected' (e.g. ['nl', 'ja', 'it'])." },
-                    "limit": { "type": "integer", "description": "Max matches to return (5-150, default 40)." },
-                    "check_availability": { "type": "boolean", "description": "If true, also checks live domain availability for top matches." },
-                    "tlds": { "type": "array", "items": { "type": "string" }, "description": "TLDs to check when check_availability is true." }
-                },
-                "required": ["seed"]
+                    "seed": { "type": "string", "description": "Single seed or comma-separated seeds (e.g. 'claude, euphoria, ecstasy')." },
+                    "seeds": { "type": "array", "items": { "type": "string" } },
+                    "axes": { "type": "array", "items": { "type": "string", "enum": ["look", "sound", "meaning"] } },
+                    "scope": { "type": "string", "enum": ["all", "selected"] },
+                    "languages": { "type": "array", "items": { "type": "string" } },
+                    "sound_feel": { "type": "string", "enum": ["any", "grounded", "crisp", "flowing"] },
+                    "limit": { "type": "integer", "description": "Internal search depth (10-260)." },
+                    "max_results": { "type": "integer", "description": "Max returned rows (1-50, default 20)." },
+                    "check_availability": { "type": "boolean" },
+                    "available_only": { "type": "boolean" },
+                    "include_definitions": { "type": "boolean" },
+                    "tlds": { "type": "array", "items": { "type": "string" } }
+                }
             }
         }),
         json!({
             "name": "inspect_domain",
-            "description": "Deep registrar-grade domain inspection: live RDAP/WHOIS registration metadata, DNS records (NS, A, AAAA, MX, TXT), wholesale pricing, domain hacks, handle URLs, and dictionary definition.",
+            "description": "Deep inspection: live RDAP/WHOIS metadata, NS/A/MX/TXT records, pricing, domain hacks, and dictionary definition.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "domain": { "type": "string", "description": "Full domain name including TLD (e.g. 'euphoria.com')." },
+                    "domain": { "type": "string" },
                     "preferred_languages": { "type": "array", "items": { "type": "string" } },
                     "currency": { "type": "string" },
-                    "force_fresh": { "type": "boolean", "description": "Bypass the 30-minute availability cache." }
+                    "force_fresh": { "type": "boolean" }
                 },
                 "required": ["domain"]
             }
         }),
         json!({
             "name": "define_word",
-            "description": "Look up the live dictionary definition, phonetic pronunciation, part of speech, and synonyms for a word across English and multilingual Wiktionary entries.",
+            "description": "Live dictionary definition, phonetic pronunciation, and synonyms from Free Dictionary + multilingual Wiktionary.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "word": { "type": "string", "description": "Word or domain stem to define." },
-                    "preferred_languages": { "type": "array", "items": { "type": "string" }, "description": "Preferred ISO language codes (e.g. ['nl', 'ja'])." }
+                    "word": { "type": "string" },
+                    "preferred_languages": { "type": "array", "items": { "type": "string" } }
                 },
                 "required": ["word"]
             }
         }),
         json!({
             "name": "find_domain_hacks",
-            "description": "Detect clever domain hacks where a word naturally ends with a real TLD (e.g. 'studio' -> 'stud.io', 'kanso' -> 'kan.so'), optionally checking live availability.",
+            "description": "Detect domain hacks (e.g. 'studio' -> 'stud.io'), optionally checking live availability.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1114,45 +1399,46 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "check_handles",
-            "description": "Generate matching social and developer handle URLs (@stem on GitHub, npm, crates.io, PyPI, X, Instagram, YouTube, Reddit) and optionally probe public availability.",
+            "description": "Return matching @stem URLs across GitHub, npm, crates.io, PyPI, X, Instagram, YouTube, Reddit, optionally probing availability.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "stem": { "type": "string", "description": "Domain stem or handle name." },
-                    "probe": { "type": "boolean", "description": "If true, probes GitHub, npm, crates.io, and PyPI APIs for availability." }
+                    "stem": { "type": "string" },
+                    "probe": { "type": "boolean" }
                 },
                 "required": ["stem"]
             }
         }),
         json!({
             "name": "list_tlds",
-            "description": "List all supported domain extensions with category, estimated wholesale/renewal prices, prestige weight, and RDAP/WHOIS endpoints.",
+            "description": "List supported TLDs with category and estimated wholesale price.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "category": { "type": "string", "enum": ["popular", "tech", "creative", "country", "short"] },
-                    "currency": { "type": "string" }
+                    "currency": { "type": "string" },
+                    "verbose": { "type": "boolean" }
                 }
             }
         }),
         json!({
             "name": "list_languages",
-            "description": "List all 78 supported world languages with ISO codes, English and native names, and local dictionary word counts.",
+            "description": "List all 78 supported world languages in compact format with local dictionary word counts.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "search": { "type": "string", "description": "Optional search filter by language name, code, or country." }
+                    "search": { "type": "string" }
                 }
             }
         }),
         json!({
             "name": "convert_currency",
-            "description": "Convert a USD domain price into any of 160+ ISO 4217 world currencies using live exchange rates.",
+            "description": "Convert a USD price to any of 160+ ISO 4217 currencies via live exchange rates.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "usd_amount": { "type": "number", "description": "Amount in USD." },
-                    "currency": { "type": "string", "description": "Target ISO 4217 currency code (e.g. EUR, JPY, GBP)." }
+                    "usd_amount": { "type": "number" },
+                    "currency": { "type": "string" }
                 },
                 "required": ["usd_amount", "currency"]
             }

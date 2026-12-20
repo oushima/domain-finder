@@ -8,7 +8,8 @@ use solaris_mcp::dictionaries::DictionaryStore;
 use solaris_mcp::languages::world_languages;
 use solaris_mcp::mcp::SolarisServer;
 use solaris_mcp::patterns::{
-    PatternRules, PositionRule, WordOrigin, extract_explicit_tld, matches_rules, sanitize_stem,
+    PatternRules, PositionRule, SoundFeel, WordOrigin, extract_explicit_tld, matches_rules,
+    matches_sound_feel, sanitize_stem,
 };
 use solaris_mcp::similarity::{
     RemoteCloud, RemoteEntry, SimilarityAxis, compute_look_similarity, compute_sound_similarity,
@@ -61,6 +62,14 @@ fn pattern_rules_enforce_all_combinations() {
     assert!(!matches_rules("polaris", &rules, true));
     assert_eq!(sanitize_stem("  Euphoria.COM "), "euphoria");
     assert_eq!(extract_explicit_tld("euphoria.nl").as_deref(), Some("nl"));
+
+    // Grounded sound_feel keeps weighty classical words and rejects fairy/diminutive words
+    assert!(matches_sound_feel("claude", SoundFeel::Grounded));
+    assert!(matches_sound_feel("ecstasy", SoundFeel::Grounded));
+    assert!(matches_sound_feel("invictus", SoundFeel::Grounded));
+    assert!(!matches_sound_feel("sparkle", SoundFeel::Grounded));
+    assert!(!matches_sound_feel("fluffie", SoundFeel::Grounded));
+    assert!(!matches_sound_feel("lumielle", SoundFeel::Grounded));
 }
 
 #[test]
@@ -262,7 +271,7 @@ async fn mcp_protocol_handles_initialize_tools_and_resources() {
         .expect("tools array");
     assert_eq!(tools.len(), 10);
 
-    // 4. tools/call list_languages with filter
+    // 4. tools/call list_languages with filter + token-efficiency check (minified, zero structuredContent dup)
     let lang_resp = server
         .handle_raw_message(
             &json!({
@@ -276,9 +285,39 @@ async fn mcp_protocol_handles_initialize_tools_and_resources() {
         .await
         .expect("list_languages response");
     assert_eq!(lang_resp["result"]["isError"], false);
-    assert_eq!(
-        lang_resp["result"]["structuredContent"]["languages"][0]["code"],
-        "nl"
+    assert!(lang_resp["result"].get("structuredContent").is_none());
+    let lang_text = lang_resp["result"]["content"][0]["text"]
+        .as_str()
+        .expect("compact text");
+    assert!(!lang_text.contains('\n'), "output must be minified JSON");
+    let lang_json: Value = serde_json::from_str(lang_text).expect("valid json");
+    assert!(
+        lang_json["languages"][0]
+            .as_str()
+            .expect("compact entry")
+            .starts_with("nl:")
+    );
+
+    // Verify all 78 languages stay super compact (< 2.5 KB total)
+    let all_langs_resp = server
+        .handle_raw_message(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 31,
+                "method": "tools/call",
+                "params": { "name": "list_languages", "arguments": {} }
+            })
+            .to_string(),
+        )
+        .await
+        .expect("all languages response");
+    let all_langs_text = all_langs_resp["result"]["content"][0]["text"]
+        .as_str()
+        .expect("all langs text");
+    assert!(
+        all_langs_text.len() < 2600,
+        "all 78 languages payload too big: {} bytes",
+        all_langs_text.len()
     );
 
     // 5. tools/call find_domain_hacks (offline)
@@ -297,10 +336,13 @@ async fn mcp_protocol_handles_initialize_tools_and_resources() {
         )
         .await
         .expect("find_domain_hacks response");
-    assert_eq!(
-        hack_resp["result"]["structuredContent"]["hacks"][0]["domain"],
-        "kan.so"
-    );
+    let hack_json: Value = serde_json::from_str(
+        hack_resp["result"]["content"][0]["text"]
+            .as_str()
+            .expect("hack text"),
+    )
+    .expect("hack json");
+    assert_eq!(hack_json["hacks"][0], "kan.so");
 
     // 6. resources/read solaris://tlds
     let res_resp = server

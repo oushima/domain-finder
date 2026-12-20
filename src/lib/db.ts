@@ -161,6 +161,12 @@ export async function loadWorkspaceState(): Promise<WorkspaceState | null> {
               : raw.rules.realWordsOnly
                 ? 'dictionary'
                 : 'any',
+          soundFeel:
+            raw.rules.soundFeel === 'grounded' ||
+            raw.rules.soundFeel === 'crisp' ||
+            raw.rules.soundFeel === 'flowing'
+              ? raw.rules.soundFeel
+              : 'any',
         }
       : createEmptyRules(),
     vibe: cleanVibe,

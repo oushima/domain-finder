@@ -85,6 +85,11 @@ export interface Messages {
     scopeAll: string
     scopeSelected: string
     scopeSelectedEmpty: string
+    feelLabel: string
+    feelAny: string
+    feelGrounded: string
+    feelCrisp: string
+    feelFlowing: string
     clear: string
     allThree: string
     emptyHint: string
