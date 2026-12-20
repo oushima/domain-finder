@@ -268,6 +268,7 @@ async function queryDohWithFailover(
   preferIndex = 0,
 ): Promise<{ status: number; answers: string[]; providerIndex: number } | null> {
   for (let offset = 0; offset < DOH_PROVIDERS.length; offset++) {
+    if (signal.aborted) return null
     const idx = (preferIndex + offset) % DOH_PROVIDERS.length
     const provider = DOH_PROVIDERS[idx]
     if (isHostCoolingDown(provider.host)) continue
@@ -277,6 +278,7 @@ async function queryDohWithFailover(
         signal,
         headers: { Accept: 'application/dns-json' },
       })
+      if (signal.aborted) return null
       if (res.status === 429 || res.status === 403 || res.status >= 500) {
         const retryHeader = Number(res.headers.get('retry-after'))
         tripHostCooldown(
@@ -287,6 +289,7 @@ async function queryDohWithFailover(
       }
       if (!res.ok) continue
       const data = (await res.json()) as DohResponse
+      if (signal.aborted) return null
       const answers = (data.Answer ?? [])
         .map((a) => (a.data ?? '').replace(/\.$/, '').toLowerCase())
         .filter(Boolean)
@@ -296,6 +299,7 @@ async function queryDohWithFailover(
         providerIndex: idx,
       }
     } catch {
+      if (signal.aborted) return null
       /* Fail over cleanly to next DoH provider. */
     }
   }
@@ -416,10 +420,16 @@ export async function verifyDomainEdge(
   const { signal, cleanup } = withTimeoutSignal(parentSignal, 4800)
 
   try {
-    // 1. DNS-first fast-path rotated across Cloudflare, Google & Quad9 DoH:
+    // 1. DNS-first fast-path rotated across Cloudflare, Google & DNS.SB DoH:
     // Spreads load evenly across all 3 DNS networks and cuts RDAP hits by ~75-85%!
+    if (signal.aborted) {
+      return { status: 'unknown', source: 'dns', confidence: 'dns', latencyMs: 0 }
+    }
     const preferIdx = dohRoundRobin++ % DOH_PROVIDERS.length
     const nsRes = await queryDohWithFailover(domain, 'NS', signal, preferIdx)
+    if (signal.aborted) {
+      return { status: 'unknown', source: 'dns', confidence: 'dns', latencyMs: 0 }
+    }
     if (nsRes && nsRes.status === 0 && nsRes.answers.length > 0 && !detailed) {
       const result: Omit<CachedCheck, 'expiresAtMs'> = {
         status: 'taken',
@@ -434,6 +444,9 @@ export async function verifyDomainEdge(
 
     // 2. For NXDOMAIN (potentially available) or detailed Exact/Inspector checks, confirm via paced RDAP
     const rdapRes = await checkRdapDirect(domain, tld, signal)
+    if (signal.aborted) {
+      return { status: 'unknown', source: 'dns', confidence: 'dns', latencyMs: 0 }
+    }
     const latencyMs = Math.round(performance.now() - started)
 
     if (rdapRes) {
@@ -476,7 +489,13 @@ export async function verifyDomainEdge(
     }
 
     if (nsRes && nsRes.status === 3) {
+      if (signal.aborted) {
+        return { status: 'unknown', source: 'dns', confidence: 'dns', latencyMs: 0 }
+      }
       const second = await queryDohWithFailover(domain, 'NS', signal, nsRes.providerIndex + 1)
+      if (signal.aborted) {
+        return { status: 'unknown', source: 'dns', confidence: 'dns', latencyMs: 0 }
+      }
       const finalLatency = Math.round(performance.now() - started)
       if (second && second.status === 0) {
         const result: Omit<CachedCheck, 'expiresAtMs'> = {
@@ -507,7 +526,13 @@ export async function verifyDomainEdge(
       }
     }
 
+    if (signal.aborted) {
+      return { status: 'unknown', source: 'dns', confidence: 'dns', latencyMs: 0 }
+    }
     const aRes = await queryDohWithFailover(domain, 'A', signal, 0)
+    if (signal.aborted) {
+      return { status: 'unknown', source: 'dns', confidence: 'dns', latencyMs: 0 }
+    }
     const finalLatency = Math.round(performance.now() - started)
     if (aRes && aRes.status === 0 && aRes.answers.length > 0) {
       const result: Omit<CachedCheck, 'expiresAtMs'> = {
@@ -677,12 +702,22 @@ async function runEdgeWorkerBatch(
 
   const pendingBatch: DomainResult[] = []
   let flushTimer: number | null = null
+  const clearPending = () => {
+    if (flushTimer !== null) {
+      window.clearTimeout(flushTimer)
+      flushTimer = null
+    }
+    pendingBatch.length = 0
+  }
   const flush = () => {
     if (flushTimer !== null) {
       window.clearTimeout(flushTimer)
       flushTimer = null
     }
-    if (pendingBatch.length === 0) return
+    if (signal.aborted || pendingBatch.length === 0) {
+      pendingBatch.length = 0
+      return
+    }
     const slice = pendingBatch.splice(0, pendingBatch.length)
     if (onBatchUpdate) {
       onBatchUpdate(slice)
@@ -690,8 +725,10 @@ async function runEdgeWorkerBatch(
       for (const item of slice) onUpdate(item)
     }
   }
+  signal.addEventListener('abort', clearPending, { once: true })
 
   const enqueueResult = (item: DomainResult) => {
+    if (signal.aborted) return
     if (!onBatchUpdate) {
       onUpdate(item)
       return
@@ -777,6 +814,7 @@ async function runEdgeWorkerBatch(
           } finally {
             cleanup()
           }
+          if (signal.aborted) return
           if (isExplicitNxdomain || (idx === 0 && job.cand.isExact)) {
             survivors.push({ job, firstProvider })
           } else {
@@ -834,6 +872,7 @@ async function runEdgeWorkerBatch(
           } finally {
             cleanup()
           }
+          if (signal.aborted) return
           if (!secondNxdomain && !item.job.cand.isExact) {
             enqueueResult({
               ...base,
@@ -911,8 +950,9 @@ async function runEdgeWorkerBatch(
       await Promise.all(Array.from({ length: workerCount }, () => worker()))
     }
   } finally {
+    signal.removeEventListener('abort', clearPending)
     if (!signal.aborted) flush()
-    else if (flushTimer !== null) window.clearTimeout(flushTimer)
+    else clearPending()
   }
   return availCount
 }
@@ -1182,32 +1222,41 @@ async function streamFromGoBackend(
     if (!response.ok || !response.body) return false
 
     const reader = response.body.getReader()
+    const onAbortReader = () => {
+      void reader.cancel().catch(() => {})
+    }
+    signal.addEventListener('abort', onAbortReader, { once: true })
     const decoder = new TextDecoder()
     let buffer = ''
 
-    while (true) {
-      const { value, done } = await reader.read()
-      if (done || signal.aborted) break
-      buffer += decoder.decode(value, { stream: true })
-      const chunks = buffer.split('\n\n')
-      buffer = chunks.pop() ?? ''
-      for (const chunk of chunks) {
-        const lines = chunk.split('\n')
-        let eventName = ''
-        let dataStr = ''
-        for (const line of lines) {
-          if (line.startsWith('event:')) eventName = line.slice(6).trim()
-          if (line.startsWith('data:')) dataStr += line.slice(5).trim()
-        }
-        if (eventName === 'result' && dataStr) {
-          try {
-            const parsed = JSON.parse(dataStr) as DomainResult
-            onUpdate(parsed)
-          } catch {
-            /* Ignore malformed SSE chunk. */
+    try {
+      while (!signal.aborted) {
+        const { value, done } = await reader.read()
+        if (done || signal.aborted) break
+        buffer += decoder.decode(value, { stream: true })
+        const chunks = buffer.split('\n\n')
+        buffer = chunks.pop() ?? ''
+        for (const chunk of chunks) {
+          if (signal.aborted) break
+          const lines = chunk.split('\n')
+          let eventName = ''
+          let dataStr = ''
+          for (const line of lines) {
+            if (line.startsWith('event:')) eventName = line.slice(6).trim()
+            if (line.startsWith('data:')) dataStr += line.slice(5).trim()
+          }
+          if (eventName === 'result' && dataStr) {
+            try {
+              const parsed = JSON.parse(dataStr) as DomainResult
+              onUpdate(parsed)
+            } catch {
+              /* Ignore malformed SSE chunk. */
+            }
           }
         }
       }
+    } finally {
+      signal.removeEventListener('abort', onAbortReader)
     }
     return true
   } catch {

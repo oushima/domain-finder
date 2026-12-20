@@ -176,9 +176,12 @@ let activeAbort: AbortController | null = null
 let defEnrichAbort: AbortController | null = null
 let defEnrichTimer: number | null = null
 let scanGen = 0
+let stoppedByUser = false
 let debounceTimer: number | null = null
 let stopBtnTimer: number | null = null
 let updateWatcher: ReturnType<typeof watchBuildUpdates> | null = null
+
+const isStoppable = computed(() => showStopButton.value || isCheckingDefinitions.value)
 
 const savedSet = computed(() => new Set(shortlist.value.map((i) => i.domain)))
 
@@ -527,18 +530,29 @@ const definitionFilterOptions = computed<DropdownOption[]>(() => [
 function onSelectDefinitionFilter(val: string): void {
   const next = (val === 'defined' || val === 'undefined' ? val : 'any') as DefinitionFilter
   rules.value.definitionFilter = next
+  stoppedByUser = false
   if (next !== 'any') {
     if (results.value.length === 0) {
       void triggerScan(true)
     } else {
       scheduleDefinitionEnrich()
     }
+  } else {
+    defEnrichAbort?.abort()
+    defEnrichAbort = null
+    if (defEnrichTimer) {
+      window.clearTimeout(defEnrichTimer)
+      defEnrichTimer = null
+    }
+    isCheckingDefinitions.value = false
   }
 }
 
 async function runDefinitionEnrich(): Promise<void> {
-  if (rules.value.definitionFilter === 'any') return
-  const unchecked = results.value.filter((r) => r.hasDefinition === undefined)
+  if (stoppedByUser || rules.value.definitionFilter === 'any') return
+  const unchecked = results.value.filter(
+    (r) => r.status !== 'checking' && r.hasDefinition === undefined,
+  )
   if (unchecked.length === 0) return
 
   defEnrichAbort?.abort()
@@ -549,7 +563,7 @@ async function runDefinitionEnrich(): Promise<void> {
   try {
     const stems = Array.from(new Set(unchecked.map((r) => r.stem)))
     const found = await batchCheckDefinitions(stems, selectedLanguages.value, controller.signal)
-    if (controller.signal.aborted) return
+    if (controller.signal.aborted || stoppedByUser) return
     results.value = results.value.map((r) => {
       if (r.hasDefinition !== undefined) return r
       const hit = found.get(r.stem.toLowerCase())
@@ -568,7 +582,7 @@ async function runDefinitionEnrich(): Promise<void> {
 }
 
 function scheduleDefinitionEnrich(): void {
-  if (rules.value.definitionFilter === 'any') return
+  if (stoppedByUser || rules.value.definitionFilter === 'any') return
   if (defEnrichTimer) window.clearTimeout(defEnrichTimer)
   defEnrichTimer = window.setTimeout(() => {
     void runDefinitionEnrich()
@@ -578,7 +592,7 @@ function scheduleDefinitionEnrich(): void {
 watch(
   () => [results.value.length, isScanning.value, rules.value.definitionFilter] as const,
   ([len, , defMode]) => {
-    if (defMode !== 'any' && len > 0) {
+    if (!stoppedByUser && defMode !== 'any' && len > 0) {
       scheduleDefinitionEnrich()
     }
   },
@@ -752,14 +766,39 @@ async function handleDeletePreset(id: string): Promise<void> {
 }
 
 function stopScan(): void {
-  activeAbort?.abort()
-  activeAbort = null
-  isScanning.value = false
-  isScanningMore.value = false
-  showStopButton.value = false
+  // Increment generation & flag user stop BEFORE aborting so zero late callbacks,
+  // buffered batch flushes, or definition watchers can fire on or after this frame.
+  scanGen++
+  stoppedByUser = true
+  if (debounceTimer) {
+    window.clearTimeout(debounceTimer)
+    debounceTimer = null
+  }
   if (stopBtnTimer) {
     window.clearTimeout(stopBtnTimer)
     stopBtnTimer = null
+  }
+  if (defEnrichTimer) {
+    window.clearTimeout(defEnrichTimer)
+    defEnrichTimer = null
+  }
+  activeAbort?.abort()
+  activeAbort = null
+  defEnrichAbort?.abort()
+  defEnrichAbort = null
+
+  isScanning.value = false
+  isScanningMore.value = false
+  isCheckingDefinitions.value = false
+  showStopButton.value = false
+
+  // Immediately clear any still-spinning placeholder rows while preserving every
+  // domain that already finished checking.
+  if (results.value.some((r) => r.status === 'checking')) {
+    results.value = results.value.flatMap((r) => {
+      if (r.status !== 'checking') return [r]
+      return r.isExact ? [{ ...r, status: 'unknown' as const }] : []
+    })
   }
   updateWatcher?.notifyIdle()
 }
@@ -782,7 +821,16 @@ async function triggerScan(allowEmpty = false): Promise<void> {
     selectedTlds.value = [explicitTld, ...selectedTlds.value]
   }
 
+  stoppedByUser = false
   activeAbort?.abort()
+  defEnrichAbort?.abort()
+  defEnrichAbort = null
+  if (defEnrichTimer) {
+    window.clearTimeout(defEnrichTimer)
+    defEnrichTimer = null
+  }
+  isCheckingDefinitions.value = false
+
   const controller = new AbortController()
   activeAbort = controller
   const myGen = ++scanGen
@@ -794,7 +842,7 @@ async function triggerScan(allowEmpty = false): Promise<void> {
   if (stopBtnTimer) window.clearTimeout(stopBtnTimer)
   stopBtnTimer = window.setTimeout(() => {
     if (isScanning.value && myGen === scanGen) showStopButton.value = true
-  }, 650)
+  }, 180)
   if (q) pushRecent(q)
 
   try {
@@ -903,6 +951,7 @@ async function triggerScan(allowEmpty = false): Promise<void> {
 
 async function scanMoreIdeas(sweepAll = false): Promise<void> {
   if (isScanning.value) return
+  stoppedByUser = false
   activeAbort?.abort()
   const controller = new AbortController()
   activeAbort = controller
@@ -911,10 +960,17 @@ async function scanMoreIdeas(sweepAll = false): Promise<void> {
   scanWave.value += 1
   isScanning.value = true
   isScanningMore.value = true
-  if (stopBtnTimer) window.clearTimeout(stopBtnTimer)
-  stopBtnTimer = window.setTimeout(() => {
-    if (isScanning.value && myGen === scanGen) showStopButton.value = true
-  }, 400)
+  if (stopBtnTimer) {
+    window.clearTimeout(stopBtnTimer)
+    stopBtnTimer = null
+  }
+  if (sweepAll) {
+    showStopButton.value = true
+  } else {
+    stopBtnTimer = window.setTimeout(() => {
+      if (isScanning.value && myGen === scanGen) showStopButton.value = true
+    }, 180)
+  }
   const existingStems = new Set(results.value.map((r) => r.stem))
 
   try {
@@ -977,6 +1033,11 @@ async function scanMoreIdeas(sweepAll = false): Promise<void> {
           )
           isScanning.value = false
           isScanningMore.value = false
+          showStopButton.value = false
+          if (stopBtnTimer) {
+            window.clearTimeout(stopBtnTimer)
+            stopBtnTimer = null
+          }
           updateWatcher?.notifyIdle()
         },
       },
@@ -985,6 +1046,11 @@ async function scanMoreIdeas(sweepAll = false): Promise<void> {
     if (myGen === scanGen) {
       isScanning.value = false
       isScanningMore.value = false
+      showStopButton.value = false
+      if (stopBtnTimer) {
+        window.clearTimeout(stopBtnTimer)
+        stopBtnTimer = null
+      }
     }
   }
 }
@@ -1543,23 +1609,23 @@ onBeforeUnmount(() => {
           </button>
 
           <button
-            :type="showStopButton ? 'button' : 'submit'"
+            type="button"
             class="h-11 min-w-[88px] px-4 rounded-[14px] text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-[background-color,color,border-color,opacity] duration-200 cursor-pointer shrink-0 border"
             :class="
-              showStopButton
+              isStoppable
                 ? 'bg-[var(--bg-muted)] border-[var(--border-strong)] text-[var(--ink-primary)] hover:bg-[var(--bg-hover)]'
                 : 'bg-[var(--accent-solar)] border-transparent text-[var(--ink-on-accent)] hover:opacity-92'
             "
-            @click="showStopButton ? stopScan() : undefined"
+            @click="isStoppable ? stopScan() : onSubmitSearch()"
             @pointerdown="pressSpring($event.currentTarget as HTMLElement, true)"
             @pointerup="pressSpring($event.currentTarget as HTMLElement, false)"
             @pointerleave="pressSpring($event.currentTarget as HTMLElement, false)"
           >
             <Square
-              v-if="showStopButton"
+              v-if="isStoppable"
               class="w-3.5 h-3.5 fill-current text-[var(--accent-solar)] shrink-0"
             />
-            <span>{{ showStopButton ? t.search.stop : t.search.button }}</span>
+            <span>{{ isStoppable ? t.search.stop : t.search.button }}</span>
           </button>
 
           <!-- Embedded Animated Halftone Scan Ribbon -->

@@ -442,8 +442,9 @@ export async function batchCheckDefinitions(
         signal,
         headers: { Accept: 'application/json' },
       })
-      if (!res.ok) continue
+      if (!res.ok || signal?.aborted) continue
       const data = (await res.json()) as MediaWikiBatchResponse
+      if (signal?.aborted) break
       const pages = Object.values(data.query?.pages ?? {})
       const foundTitles = new Set<string>()
       for (const page of pages) {
