@@ -427,7 +427,7 @@ const hasAnyActiveFilters = computed(() => {
   )
 })
 
-const quickExamples = ['solis', 'lumen.dev', 'kanso', 'velox.ai']
+const quickExamples = ['nordic', 'lumen.dev', 'kanso', 'velox.ai']
 
 function saveShortlist(): void {
   void saveShortlistDb(shortlist.value)

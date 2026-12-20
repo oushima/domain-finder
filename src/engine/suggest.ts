@@ -33,6 +33,7 @@ export interface GenerateOptions {
   tones?: StyleTone[]
   languages?: string[]
   wave?: number
+  seedOffset?: number
   excludeStems?: Set<string>
   preferComAvailable?: boolean
 }
@@ -46,10 +47,8 @@ interface LexiconEntry {
 const LEXICON: LexiconEntry[] = [
   // Solar & Warm
   ...[
-    'solis',
     'amber',
     'ember',
-    'lumen',
     'radiant',
     'zenith',
     'dawn',
@@ -84,22 +83,12 @@ const LEXICON: LexiconEntry[] = [
     'sunward',
     'burnish',
     'glimmer',
-    'incandescent',
     'aureole',
     'daybreak',
     'sunbeam',
+    'lumen',
   ].map((word) => ({ word, vibe: 'solar' as const, isRealWord: true })),
-  ...[
-    'solara',
-    'aurelia',
-    'solen',
-    'soris',
-    'halio',
-    'solvaris',
-    'lumetra',
-    'heliora',
-    'calorix',
-  ].map((word) => ({
+  ...['aurelia', 'heliora', 'calorix', 'halio', 'lumetra', 'amberis'].map((word) => ({
     word,
     vibe: 'solar' as const,
     isRealWord: false,
@@ -777,6 +766,8 @@ export function generateCandidates(
   options: GenerateOptions = {},
 ): Candidate[] {
   const wave = options.wave ?? 0
+  const seedOffset = options.seedOffset ?? 0
+  const step = wave + seedOffset
   const excludeStems = options.excludeStems
   const preferComAvailable = options.preferComAvailable ?? false
   const seen = new Set<string>(excludeStems)
@@ -793,15 +784,19 @@ export function generateCandidates(
       ? activeLanguageCodes
           .map((code) => getLanguageProfile(code))
           .filter((p): p is LanguageProfile => Boolean(p))
-      : [
-          // When Auto (no specific languages selected), rotate across balanced modern profiles
-          WORLD_LANGUAGES[0], // en
-          WORLD_LANGUAGES[15], // el
-          WORLD_LANGUAGES[16], // la
-          WORLD_LANGUAGES[10], // sv
-          WORLD_LANGUAGES[2], // ja
-          WORLD_LANGUAGES[3], // fr
-        ]
+      : rotateArray(
+          [
+            WORLD_LANGUAGES[0], // en
+            WORLD_LANGUAGES[10], // sv
+            WORLD_LANGUAGES[3], // fr
+            WORLD_LANGUAGES[6], // it
+            WORLD_LANGUAGES[15], // el
+            WORLD_LANGUAGES[16], // la
+            WORLD_LANGUAGES[2], // ja
+            WORLD_LANGUAGES[13], // fi
+          ],
+          seedOffset,
+        )
 
   const add = (cand: Candidate) => {
     if (out.length >= limit) return
@@ -950,12 +945,25 @@ export function generateCandidates(
     }
   }
 
-  // Collect style lexicon entries matching selected tones
-  const toneEntries =
-    activeTones.length > 0 ? LEXICON.filter((e) => activeTones.includes(e.vibe)) : LEXICON
+  // Collect style lexicon entries matching selected tones (interleaved across all 6 tones when Auto!)
+  const toneEntries: LexiconEntry[] = (() => {
+    if (activeTones.length > 0) {
+      return LEXICON.filter((e) => activeTones.includes(e.vibe))
+    }
+    const buckets: StyleTone[] = ['minimal', 'tech', 'nature', 'craft', 'playful', 'solar']
+    const grouped = buckets.map((b) => LEXICON.filter((e) => e.vibe === b))
+    const interleaved: LexiconEntry[] = []
+    const maxLen = Math.max(...grouped.map((g) => g.length))
+    for (let i = 0; i < maxLen; i++) {
+      for (const g of grouped) {
+        if (g[i]) interleaved.push(g[i])
+      }
+    }
+    return interleaved
+  })()
 
   const sortWithDna = <T extends { word: string }>(entries: T[]): T[] => {
-    if (!primarySeed) return rotateArray(entries, wave * 9)
+    if (!primarySeed) return rotateArray(entries, step * 9)
     return entries
       .slice()
       .sort((a, b) => dnaSimilarity(primarySeed, b.word) - dnaSimilarity(primarySeed, a.word))
@@ -1017,7 +1025,7 @@ export function generateCandidates(
   if (rules.realWordsOnly && out.length < limit) {
     const allReal = rotateArray(
       WORLD_LANGUAGES.flatMap((lang) => lang.roots.map((r) => sanitizeStem(r)).filter(Boolean)),
-      wave * 17,
+      step * 17,
     )
     for (const word of allReal) {
       add({
@@ -1041,7 +1049,7 @@ export function generateCandidates(
       brandableTarget,
       activeLanguageProfiles,
       seedPool,
-      wave,
+      step,
       seen,
     )
     for (const stem of coined) {
@@ -1057,14 +1065,14 @@ export function generateCandidates(
 
     // 6. Clean two-part brandable compounds when Single words is OFF (very high .com availability!)
     if (!rules.singleWordOnly && out.length < limit) {
-      const rotRoots = rotateArray(seedPool, wave * 5 + 3)
-      const rotSufs = rotateArray(COMPOUND_SUFFIXES, wave * 4)
-      const rotPres = rotateArray(COMPOUND_PREFIXES, wave * 3)
+      const rotRoots = rotateArray(seedPool, step * 5 + 3)
+      const rotSufs = rotateArray(COMPOUND_SUFFIXES, step * 4)
+      const rotPres = rotateArray(COMPOUND_PREFIXES, step * 3)
       for (let i = 0; i < rotRoots.length && out.length < limit; i++) {
         const r = sanitizeStem(rotRoots[i])
         if (r.length < 3 || r.length > 7) continue
         add({
-          stem: r + rotSufs[(i + wave) % rotSufs.length],
+          stem: r + rotSufs[(i + step) % rotSufs.length],
           isSingleWord: false,
           isRealWord: false,
           isExact: false,
@@ -1073,7 +1081,7 @@ export function generateCandidates(
         })
         if (out.length < limit && i % 2 === 1) {
           add({
-            stem: rotPres[(i + wave) % rotPres.length] + r,
+            stem: rotPres[(i + step) % rotPres.length] + r,
             isSingleWord: false,
             isRealWord: false,
             isExact: false,

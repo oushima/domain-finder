@@ -719,12 +719,16 @@ export async function runDomainScan(
   const preferComAvailable = tlds.some((t) => ['com', 'net', 'org', 'co'].includes(t))
   const seenStems = new Set<string>(params.excludeStems)
   const jobSeen = new Set<string>()
+  // When no query term is entered, rotate discovery freshly across all tones/roots
+  // instead of repeating the first lexicon entry every time.
+  const emptySeedOffset = !params.query.trim() ? Math.floor(Math.random() * 113) + 1 : 0
 
   const buildWaveJobs = (waveIdx: number, waveLimit: number): ScanJob[] => {
     const candidates = generateCandidates(params.query, params.vibe, params.rules, waveLimit, {
       tones,
       languages,
       wave: waveIdx,
+      seedOffset: emptySeedOffset,
       excludeStems: seenStems,
       preferComAvailable,
     })
