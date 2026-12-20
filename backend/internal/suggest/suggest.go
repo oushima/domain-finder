@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/oushima/domain-finder/backend/internal/patterns"
+	"github.com/oushima/solaris-domain-name-search/backend/internal/patterns"
 )
 
 // Candidate represents a generated domain stem ready to be scanned.

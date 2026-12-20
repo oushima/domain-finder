@@ -1,6 +1,6 @@
 # Solaris
 
-Live app: https://oushima.github.io/domain-finder/
+Live app: https://oushima.github.io/solaris-domain-name-search/
 
 Domain availability scanner, multilingual name finder, and native Rust MCP server written in Vue 3, Go, Rust, Tailwind CSS, TypeScript, and Motion.
 
@@ -54,7 +54,7 @@ cd mcp-server && cargo build --release
 {
   "mcpServers": {
     "solaris": {
-      "command": "/path/to/domain-finder/mcp-server/target/release/solaris-mcp"
+      "command": "/path/to/solaris-domain-name-search/mcp-server/target/release/solaris-mcp"
     }
   }
 }

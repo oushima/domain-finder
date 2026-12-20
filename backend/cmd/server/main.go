@@ -13,9 +13,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/oushima/domain-finder/backend/internal/patterns"
-	"github.com/oushima/domain-finder/backend/internal/scanner"
-	"github.com/oushima/domain-finder/backend/internal/suggest"
+	"github.com/oushima/solaris-domain-name-search/backend/internal/patterns"
+	"github.com/oushima/solaris-domain-name-search/backend/internal/scanner"
+	"github.com/oushima/solaris-domain-name-search/backend/internal/suggest"
 )
 
 type scanRequest struct {

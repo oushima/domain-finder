@@ -3,7 +3,7 @@ package suggest
 import (
 	"testing"
 
-	"github.com/oushima/domain-finder/backend/internal/patterns"
+	"github.com/oushima/solaris-domain-name-search/backend/internal/patterns"
 )
 
 func TestGenerateCandidatesRespectsSingleWordAndRules(t *testing.T) {

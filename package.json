@@ -1,5 +1,5 @@
 {
-  "name": "domain-finder",
+  "name": "solaris-domain-name-search",
   "private": true,
   "version": "1.0.0",
   "description": "Fast, accurate domain availability scanner and creative name finder built with Vue, Go, Tailwind CSS, and TypeScript.",

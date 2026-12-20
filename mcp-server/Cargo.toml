@@ -6,7 +6,7 @@ rust-version = "1.85"
 license = "AGPL-3.0-only"
 authors = ["Dennis Juman"]
 description = "Native Rust MCP server exposing all Solaris domain availability, pattern, multilingual similarity, and dictionary capabilities to coding agents."
-repository = "https://github.com/oushima/domain-finder"
+repository = "https://github.com/oushima/solaris-domain-name-search"
 
 [[bin]]
 name = "solaris-mcp"

@@ -9,6 +9,6 @@ coverage/
 test-results/
 playwright-report/
 backend/bin/
-backend/domain-finder-server
+backend/solaris-domain-name-search-server
 mcp-server/target/
 *.log

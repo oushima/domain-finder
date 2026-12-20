@@ -51,7 +51,7 @@ impl SolarisServer {
     pub fn new(dicts_dir: Option<PathBuf>) -> Result<Self> {
         let client = reqwest::Client::builder()
             .user_agent(format!(
-                "{SERVER_NAME}/{SERVER_VERSION} (+https://github.com/oushima/domain-finder)"
+                "{SERVER_NAME}/{SERVER_VERSION} (+https://github.com/oushima/solaris-domain-name-search)"
             ))
             .pool_max_idle_per_host(32)
             .build()?;
