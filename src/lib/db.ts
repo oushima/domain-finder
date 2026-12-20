@@ -139,7 +139,18 @@ export async function loadWorkspaceState(): Promise<WorkspaceState | null> {
       Array.isArray(raw.selectedTlds) && raw.selectedTlds.length > 0
         ? raw.selectedTlds
         : [...DEFAULT_TLDS],
-    rules: raw.rules ? { ...createEmptyRules(), ...raw.rules } : createEmptyRules(),
+    rules: raw.rules
+      ? {
+          ...createEmptyRules(),
+          ...raw.rules,
+          wordOrigin:
+            raw.rules.wordOrigin === 'dictionary' || raw.rules.wordOrigin === 'invented'
+              ? raw.rules.wordOrigin
+              : raw.rules.realWordsOnly
+                ? 'dictionary'
+                : 'any',
+        }
+      : createEmptyRules(),
     vibe: cleanVibe,
     selectedTones,
     selectedLanguages,

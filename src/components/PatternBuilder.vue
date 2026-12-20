@@ -370,7 +370,12 @@ function handleLoadPreset(preset: FilterPreset): void {
               ? 'bg-[var(--accent-solar)]/10 border-[var(--accent-solar)]/45'
               : 'bg-[var(--bg-elevated)]/70 border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
           "
-          @click="draft.realWordsOnly = !draft.realWordsOnly"
+          @click="
+            () => {
+              draft.realWordsOnly = !draft.realWordsOnly
+              draft.wordOrigin = draft.realWordsOnly ? 'dictionary' : 'any'
+            }
+          "
         >
           <div>
             <p class="text-sm font-semibold text-[var(--ink-primary)]">

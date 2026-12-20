@@ -5,6 +5,8 @@ export interface PositionRule {
   value: string
 }
 
+export type WordOrigin = 'any' | 'dictionary' | 'invented'
+
 export interface PatternRules {
   contains: string[]
   excludes: string[]
@@ -15,6 +17,7 @@ export interface PatternRules {
   maxLength: number
   singleWordOnly: boolean
   realWordsOnly: boolean
+  wordOrigin: WordOrigin
   dnaMatch: boolean
   lettersOnly: boolean
   pronounceableOnly: boolean
@@ -32,11 +35,18 @@ export function createEmptyRules(): PatternRules {
     maxLength: 0,
     singleWordOnly: false,
     realWordsOnly: false,
+    wordOrigin: 'any',
     dnaMatch: false,
     lettersOnly: false,
     pronounceableOnly: false,
     wildcard: '',
   }
+}
+
+export function resolveWordOrigin(rules: PatternRules): WordOrigin {
+  if (rules.wordOrigin === 'dictionary' || rules.wordOrigin === 'invented') return rules.wordOrigin
+  if (rules.realWordsOnly) return 'dictionary'
+  return 'any'
 }
 
 const VALID_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
@@ -99,7 +109,7 @@ export function countActiveRules(rules: PatternRules): number {
   if (rules.wildcard.trim()) count++
   if (rules.lettersOnly) count++
   if (rules.pronounceableOnly) count++
-  if (rules.realWordsOnly) count++
+  if (resolveWordOrigin(rules) !== 'any') count++
   if (rules.dnaMatch) count++
   return count
 }

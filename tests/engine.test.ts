@@ -177,6 +177,25 @@ describe('Candidate suggestion & brandability scoring', () => {
     ).score
     expect(realScore).toBeGreaterThan(coinedScore)
 
+    // Dictionary-only and Invented-only filters strictly separate real words vs made-up names
+    const dictOnly = generateCandidates(
+      '',
+      'any',
+      { ...createEmptyRules(), wordOrigin: 'dictionary', realWordsOnly: true },
+      20,
+    )
+    expect(dictOnly.length).toBeGreaterThan(0)
+    expect(dictOnly.every((c) => c.isRealWord)).toBe(true)
+
+    const inventedOnly = generateCandidates(
+      '',
+      'any',
+      { ...createEmptyRules(), wordOrigin: 'invented', realWordsOnly: false },
+      20,
+    )
+    expect(inventedOnly.length).toBeGreaterThan(0)
+    expect(inventedOnly.every((c) => !c.isRealWord)).toBe(true)
+
     expect(dnaSimilarity('solis', 'lumen')).toBeGreaterThan(dnaSimilarity('solis', 'xkcd'))
     const dnaCands = generateCandidates(
       'solis',

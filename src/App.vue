@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ArrowUpDown,
+  BookOpen,
   Check,
   Coins,
   Download,
@@ -19,6 +20,7 @@ import {
   Square,
   Sun,
   Type,
+  Wand2,
   X,
 } from '@lucide/vue'
 import BrandMark from './components/BrandMark.vue'
@@ -40,8 +42,10 @@ import {
   createEmptyRules,
   extractExplicitTld,
   hasAnyRules,
+  resolveWordOrigin,
   sanitizeStem,
   type PatternRules,
+  type WordOrigin,
 } from './engine/patterns'
 import { runDomainScan, type DomainResult } from './engine/scanner'
 import type { StyleTone, VibeId } from './engine/suggest'
@@ -323,12 +327,23 @@ const activeRuleChips = computed<ActiveChip[]>(() => {
       },
     })
   }
-  if (r.realWordsOnly) {
+  const activeOrigin = resolveWordOrigin(r)
+  if (activeOrigin === 'dictionary') {
     chips.push({
       id: 'real-words',
       label: t.value.patterns.chipRealWords,
       remove: () => {
         rules.value.realWordsOnly = false
+        rules.value.wordOrigin = 'any'
+        triggerScan()
+      },
+    })
+  } else if (activeOrigin === 'invented') {
+    chips.push({
+      id: 'invented-words',
+      label: t.value.patterns.chipInventedWords,
+      remove: () => {
+        rules.value.wordOrigin = 'any'
         triggerScan()
       },
     })
@@ -363,6 +378,36 @@ const availabilitySegments = computed(() => [
     count: results.value.length > 0 ? takenCount.value : undefined,
   },
 ])
+
+const wordOriginOptions = computed<DropdownOption[]>(() => [
+  {
+    value: 'any',
+    label: t.value.filters.wordOriginAny,
+    icon: BookOpen,
+    iconClass: 'text-[var(--ink-muted)]',
+  },
+  {
+    value: 'dictionary',
+    label: t.value.filters.wordOriginDictionary,
+    icon: BookOpen,
+    iconClass: 'text-[var(--accent-solar)]',
+  },
+  {
+    value: 'invented',
+    label: t.value.filters.wordOriginInvented,
+    icon: Wand2,
+    iconClass: 'text-[var(--accent-solar)]',
+  },
+])
+
+const activeWordOrigin = computed<WordOrigin>(() => resolveWordOrigin(rules.value))
+
+function onSelectWordOrigin(val: string): void {
+  const next = (val === 'dictionary' || val === 'invented' ? val : 'any') as WordOrigin
+  rules.value.wordOrigin = next
+  rules.value.realWordsOnly = next === 'dictionary'
+  void triggerScan(true)
+}
 
 const sortOptions = computed<DropdownOption[]>(() => [
   { value: 'best', label: t.value.filters.sortBest },
@@ -1306,14 +1351,42 @@ onBeforeUnmount(() => {
             <span class="truncate">{{ t.filters.singleWords }}</span>
           </button>
 
-          <!-- Multi-Select Tone & World Languages Selector -->
-          <ToneLanguageMenu
-            :tones="selectedTones"
-            :languages="selectedLanguages"
+          <!-- Word Origin Filter (All / Dictionary / Invented) -->
+          <DropdownMenu
+            :model-value="activeWordOrigin"
+            :options="wordOriginOptions"
+            :label="t.filters.wordOriginLabel"
+            align="left"
             full-width-mobile
-            @update:tones="onUpdateTones"
-            @update:languages="onUpdateLanguages"
-          />
+            @update:model-value="onSelectWordOrigin"
+          >
+            <template #icon>
+              <Wand2
+                v-if="activeWordOrigin === 'invented'"
+                class="w-4 h-4 text-[var(--accent-solar)] shrink-0"
+              />
+              <BookOpen
+                v-else
+                class="w-4 h-4 shrink-0"
+                :class="
+                  activeWordOrigin === 'dictionary'
+                    ? 'text-[var(--accent-solar)]'
+                    : 'text-[var(--ink-muted)]'
+                "
+              />
+            </template>
+          </DropdownMenu>
+
+          <!-- Multi-Select Tone & World Languages Selector -->
+          <div class="col-span-2 sm:col-span-1 sm:w-auto">
+            <ToneLanguageMenu
+              :tones="selectedTones"
+              :languages="selectedLanguages"
+              full-width-mobile
+              @update:tones="onUpdateTones"
+              @update:languages="onUpdateLanguages"
+            />
+          </div>
 
           <!-- Availability Physics Segmented Control (full-width row on mobile, inline on sm+) -->
           <div class="col-span-2 sm:col-span-1 sm:w-auto">

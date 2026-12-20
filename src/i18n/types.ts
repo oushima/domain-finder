@@ -36,6 +36,10 @@ export interface Messages {
     patternSubtitle: string
     singleWords: string
     singleWordsHint: string
+    wordOriginLabel: string
+    wordOriginAny: string
+    wordOriginDictionary: string
+    wordOriginInvented: string
     availabilityAll: string
     availabilityAvailable: string
     availabilityTaken: string
@@ -119,6 +123,7 @@ export interface Messages {
     chipPronounceable: string
     chipSingleWord: string
     chipRealWords: string
+    chipInventedWords: string
     chipDna: string
   }
   results: {

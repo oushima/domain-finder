@@ -1,4 +1,4 @@
-import { createEmptyRules, type PatternRules } from '../engine/patterns'
+import { createEmptyRules, resolveWordOrigin, type PatternRules } from '../engine/patterns'
 import type { StyleTone, VibeId } from '../engine/suggest'
 
 export interface SharedSearchState {
@@ -41,7 +41,9 @@ export function buildShareUrl(state: SharedSearchState, baseHref: string): strin
   if (r.maxLength > 0) url.searchParams.set('max', String(r.maxLength))
   if (r.wildcard) url.searchParams.set('mask', r.wildcard)
   if (r.singleWordOnly) url.searchParams.set('single', '1')
-  if (r.realWordsOnly) url.searchParams.set('real', '1')
+  const origin = resolveWordOrigin(r)
+  if (origin === 'dictionary') url.searchParams.set('origin', 'dictionary')
+  else if (origin === 'invented') url.searchParams.set('origin', 'invented')
   if (r.dnaMatch) url.searchParams.set('dna', '1')
   if (r.lettersOnly) url.searchParams.set('az', '1')
   if (r.pronounceableOnly) url.searchParams.set('pron', '1')
@@ -70,6 +72,7 @@ export function parseShareUrl(href: string): Partial<SharedSearchState> | null {
       'mask',
       'single',
       'real',
+      'origin',
       'dna',
       'az',
       'pron',
@@ -86,7 +89,17 @@ export function parseShareUrl(href: string): Partial<SharedSearchState> | null {
     if (p.get('max')) rules.maxLength = Math.max(0, Number(p.get('max')) || 0)
     if (p.get('mask')) rules.wildcard = p.get('mask')!.trim()
     rules.singleWordOnly = p.get('single') === '1'
-    rules.realWordsOnly = p.get('real') === '1'
+    const rawOrigin = p.get('origin')
+    if (rawOrigin === 'dictionary' || p.get('real') === '1') {
+      rules.wordOrigin = 'dictionary'
+      rules.realWordsOnly = true
+    } else if (rawOrigin === 'invented') {
+      rules.wordOrigin = 'invented'
+      rules.realWordsOnly = false
+    } else {
+      rules.wordOrigin = 'any'
+      rules.realWordsOnly = false
+    }
     rules.dnaMatch = p.get('dna') === '1'
     rules.lettersOnly = p.get('az') === '1'
     rules.pronounceableOnly = p.get('pron') === '1'

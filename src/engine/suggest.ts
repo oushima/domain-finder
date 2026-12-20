@@ -1,4 +1,11 @@
-import { isPronounceable, isVowel, matchesRules, sanitizeStem, type PatternRules } from './patterns'
+import {
+  isPronounceable,
+  isVowel,
+  matchesRules,
+  resolveWordOrigin,
+  sanitizeStem,
+  type PatternRules,
+} from './patterns'
 import { getTldInfo } from './tlds'
 import { getLanguageProfile, WORLD_LANGUAGES, type LanguageProfile } from '../lib/languages'
 
@@ -846,11 +853,16 @@ export function generateCandidates(
           seedOffset,
         )
 
+  const wordOrigin = resolveWordOrigin(rules)
+  const dictionaryOnly = wordOrigin === 'dictionary'
+  const inventedOnly = wordOrigin === 'invented'
+
   const add = (cand: Candidate) => {
     if (out.length >= limit) return
     const stem = sanitizeStem(cand.stem)
     if (!stem || seen.has(stem)) return
-    if (rules.realWordsOnly && !cand.isRealWord && !cand.isExact) return
+    if (dictionaryOnly && !cand.isRealWord && !cand.isExact) return
+    if (inventedOnly && cand.isRealWord && !cand.isExact) return
     if (!matchesRules(stem, rules, cand.isSingleWord)) return
     seen.add(stem)
     out.push({ ...cand, stem })
@@ -878,9 +890,9 @@ export function generateCandidates(
   }
 
   // 2. If DNA Match is active with a seed query, rank lexicon + selected language roots by DNA
-  if (primarySeed && rules.dnaMatch && wave === 0) {
+  if (primarySeed && rules.dnaMatch && wave === 0 && !inventedOnly) {
     const pool = [
-      ...LEXICON.filter((e) => !rules.realWordsOnly || e.isRealWord),
+      ...LEXICON.filter((e) => !dictionaryOnly || e.isRealWord),
       ...activeLanguageProfiles.flatMap((p) =>
         p.roots.map((word) => ({ word: sanitizeStem(word), vibe: resolvedVibe, isRealWord: true })),
       ),
@@ -908,7 +920,7 @@ export function generateCandidates(
   }
 
   // 3. Single-query visual/phonetic morphs, coined extensions & compounds
-  if (primarySeed && !rules.realWordsOnly) {
+  if (primarySeed && !dictionaryOnly) {
     const root = trimTrailingVowel(primarySeed)
     if (wave === 0) {
       for (const suf of SOFT_SUFFIXES) {
@@ -1026,22 +1038,24 @@ export function generateCandidates(
     ...toneEntries.map((e) => e.word),
   ]
 
-  const realQuota = rules.realWordsOnly
+  const realQuota = dictionaryOnly
     ? limit
-    : rules.singleWordOnly
-      ? wave === 0
-        ? Math.floor(limit * 0.72)
-        : Math.floor(limit * 0.45)
-      : preferComAvailable
+    : inventedOnly
+      ? 0
+      : rules.singleWordOnly
         ? wave === 0
-          ? Math.floor(limit * 0.55)
-          : Math.floor(limit * 0.3)
-        : wave === 0
-          ? Math.floor(limit * 0.68)
-          : Math.floor(limit * 0.4)
+          ? Math.floor(limit * 0.72)
+          : Math.floor(limit * 0.45)
+        : preferComAvailable
+          ? wave === 0
+            ? Math.floor(limit * 0.55)
+            : Math.floor(limit * 0.3)
+          : wave === 0
+            ? Math.floor(limit * 0.68)
+            : Math.floor(limit * 0.4)
 
   // 4a. Selected world languages' authentic real roots FIRST
-  if (selectedLangRoots.length > 0) {
+  if (!inventedOnly && selectedLangRoots.length > 0) {
     const rotated = sortWithDna(selectedLangRoots.map((word) => ({ word })))
     for (const { word } of rotated) {
       if (out.length >= realQuota) break
@@ -1059,24 +1073,27 @@ export function generateCandidates(
   }
 
   // 4b. Authentic real dictionary words from style lexicon FIRST (never coined words before real words)
-  const realToneEntries = toneEntries.filter((e) => e.isRealWord)
-  for (const entry of sortWithDna(realToneEntries)) {
-    if (out.length >= realQuota) break
-    const dna = primarySeed ? dnaSimilarity(primarySeed, entry.word) : 0
-    add({
-      stem: entry.word,
-      isSingleWord: true,
-      isRealWord: true,
-      isExact: false,
-      relation: dna >= 72 ? 'dna' : rawTokens.length === 0 ? 'pattern' : 'tone',
-      vibe: entry.vibe,
-      dnaScore: dna,
-    })
+  if (!inventedOnly) {
+    const realToneEntries = toneEntries.filter((e) => e.isRealWord)
+    for (const entry of sortWithDna(realToneEntries)) {
+      if (out.length >= realQuota) break
+      const dna = primarySeed ? dnaSimilarity(primarySeed, entry.word) : 0
+      add({
+        stem: entry.word,
+        isSingleWord: true,
+        isRealWord: true,
+        isExact: false,
+        relation: dna >= 72 ? 'dna' : rawTokens.length === 0 ? 'pattern' : 'tone',
+        vibe: entry.vibe,
+        dnaScore: dna,
+      })
+    }
   }
 
-  // 4c. Pull deeper authentic real words across world languages when single-word / real-word hunting
+  // 4c. Pull deeper authentic real words across world languages when single-word / dictionary hunting
   if (
-    (rules.realWordsOnly || (rules.singleWordOnly && activeLanguageCodes.length === 0)) &&
+    !inventedOnly &&
+    (dictionaryOnly || (rules.singleWordOnly && activeLanguageCodes.length === 0)) &&
     out.length < realQuota
   ) {
     const allReal = rotateArray(
@@ -1084,7 +1101,7 @@ export function generateCandidates(
       step * 17,
     )
     for (const word of allReal) {
-      if (out.length >= (rules.realWordsOnly ? limit : realQuota)) break
+      if (out.length >= (dictionaryOnly ? limit : realQuota)) break
       add({
         stem: word,
         isSingleWord: true,
@@ -1096,8 +1113,22 @@ export function generateCandidates(
     }
   }
 
-  // 5. High-availability coined single-word brandables & cross-language blends (skipped if Real Words Only)
-  if (!rules.realWordsOnly && out.length < limit) {
+  // 5. Coined single-word brandables & cross-language blends (skipped if Dictionary Only)
+  if (!dictionaryOnly && out.length < limit) {
+    if (inventedOnly) {
+      const coinedEntries = toneEntries.filter((e) => !e.isRealWord)
+      for (const entry of sortWithDna(coinedEntries)) {
+        if (out.length >= Math.floor(limit * 0.2)) break
+        add({
+          stem: entry.word,
+          isSingleWord: true,
+          isRealWord: false,
+          isExact: false,
+          relation: rawTokens.length === 0 ? 'pattern' : 'tone',
+          vibe: entry.vibe,
+        })
+      }
+    }
     const compoundReserve =
       !rules.singleWordOnly && preferComAvailable ? Math.floor((limit - out.length) * 0.35) : 0
     const brandableTarget = Math.max(4, limit - out.length - compoundReserve)
