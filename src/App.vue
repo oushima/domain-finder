@@ -1346,7 +1346,7 @@ onBeforeUnmount(() => {
       :class="scrolled ? 'liquid-glass-header' : 'bg-transparent border-b border-transparent'"
     >
       <div
-        class="max-w-[1160px] mx-auto h-13 sm:h-15 pl-[max(12px,var(--safe-left))] pr-[max(12px,var(--safe-right))] sm:px-6 flex items-center justify-between gap-3 md:gap-6 max-[359px]:gap-1.5"
+        class="max-w-[1160px] mx-auto h-13 sm:h-15 pl-[max(12px,var(--safe-left))] pr-[max(12px,var(--safe-right))] sm:px-6 flex items-center justify-between gap-3 lg:gap-6 max-[359px]:gap-1.5"
       >
         <!-- Brand Mark & Wordmark (never squished on narrow mobile viewports) -->
         <button
@@ -1437,8 +1437,8 @@ onBeforeUnmount(() => {
             class="relative h-9 md:h-9.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[13px] font-semibold text-[var(--ink-primary)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap max-[359px]:h-8.5"
             :class="
               shortlist.length > 0
-                ? 'px-2.5 md:px-3 max-[359px]:px-2'
-                : 'w-9 md:w-auto md:px-3 max-[359px]:w-8.5'
+                ? 'px-2.5 md:px-2.5 lg:px-3 max-[359px]:px-2'
+                : 'w-9 md:w-auto md:px-2.5 lg:px-3 max-[359px]:w-8.5'
             "
             :aria-label="t.shortlist.title"
             @click="shortlistOpen = true"

@@ -193,8 +193,8 @@ watch(
       :class="[
         compact
           ? hideLabelOnMobile
-            ? 'h-9 w-9 md:h-9.5 md:w-auto md:px-3 md:gap-1.5 text-[13px] font-medium max-[359px]:h-8.5 max-[359px]:w-8.5'
-            : 'h-9 px-2.5 md:h-9.5 md:px-3 gap-1.5 text-[13px] font-medium max-[359px]:h-8.5 max-[359px]:px-1.5 max-[359px]:gap-1'
+            ? 'h-9 w-9 md:h-9.5 md:w-auto md:px-2.5 lg:px-3 md:gap-1.5 text-[13px] font-medium max-[359px]:h-8.5 max-[359px]:w-8.5'
+            : 'h-9 px-2.5 md:h-9.5 md:px-2.5 lg:px-3 gap-1.5 text-[13px] font-medium max-[359px]:h-8.5 max-[359px]:px-1.5 max-[359px]:gap-1'
           : 'h-[42px] px-3.5 sm:px-4 gap-1.5 sm:gap-2 text-sm font-medium',
         fullWidthMobile ? 'w-full sm:w-auto justify-between sm:justify-center' : '',
       ]"
