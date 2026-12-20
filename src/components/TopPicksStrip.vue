@@ -39,13 +39,15 @@ function onHeartClick(event: MouseEvent, item: DomainResult): void {
     </div>
 
     <div
-      class="flex md:grid md:grid-cols-3 gap-3 overflow-x-auto md:overflow-visible snap-x snap-mandatory no-scrollbar pb-1 -mx-4 px-4 md:mx-0 md:px-0"
+      class="flex md:grid md:grid-cols-3 gap-3 overflow-x-auto md:overflow-visible snap-x snap-mandatory no-scrollbar pb-1 -mx-4 px-4 scroll-px-4 sm:-mx-6 sm:px-6 sm:scroll-px-6 md:mx-0 md:px-0 md:scroll-px-0"
     >
       <article
         v-for="(item, idx) in picks.slice(0, 3)"
         :key="item.domain"
-        class="snap-start shrink-0 w-[82vw] max-w-[300px] md:w-auto md:max-w-none relative p-4 rounded-[18px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-solar)]/50 transition-colors flex flex-col justify-between gap-3 overflow-hidden"
-        @pointerdown="pressSpring($event.currentTarget as HTMLElement, true)"
+        class="snap-start snap-always shrink-0 w-[78vw] max-w-[300px] md:w-auto md:max-w-none relative p-4 rounded-[18px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-solar)]/50 transition-colors flex flex-col justify-between gap-3 overflow-hidden"
+        @pointerdown="
+          $event.pointerType === 'mouse' && pressSpring($event.currentTarget as HTMLElement, true)
+        "
         @pointerup="pressSpring($event.currentTarget as HTMLElement, false)"
         @pointerleave="pressSpring($event.currentTarget as HTMLElement, false)"
       >
@@ -111,6 +113,8 @@ function onHeartClick(event: MouseEvent, item: DomainResult): void {
           </span>
         </div>
       </article>
+      <!-- Preserves trailing right padding in Safari flex scroll containers -->
+      <div aria-hidden="true" class="md:hidden shrink-0 w-1" />
     </div>
   </section>
 </template>
