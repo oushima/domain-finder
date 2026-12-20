@@ -87,6 +87,46 @@ const LEXICON: LexiconEntry[] = [
     'daybreak',
     'sunbeam',
     'lumen',
+    'apricity',
+    'solarium',
+    'penumbra',
+    'vesperal',
+    'alpenglow',
+    'sunburst',
+    'helical',
+    'luminous',
+    'radiance',
+    'emberlit',
+    'tincture',
+    'carillon',
+    'nocturne',
+    'verdigris',
+    'alabaster',
+    'gossamer',
+    'filigree',
+    'tessera',
+    'pavilion',
+    'nautilus',
+    'obelisk',
+    'madrigal',
+    'tapestry',
+    'petrichor',
+    'vellichor',
+    'ephemera',
+    'syzygy',
+    'azimuth',
+    'apogee',
+    'perigee',
+    'equinox',
+    'cadence',
+    'halftone',
+    'cairn',
+    'labyrinth',
+    'veranda',
+    'pastoral',
+    'diadem',
+    'galleon',
+    'seraphim',
   ].map((word) => ({ word, vibe: 'solar' as const, isRealWord: true })),
   ...['aurelia', 'heliora', 'calorix', 'halio', 'lumetra', 'amberis'].map((word) => ({
     word,
@@ -985,15 +1025,19 @@ export function generateCandidates(
 
   const realQuota = rules.realWordsOnly
     ? limit
-    : preferComAvailable
+    : rules.singleWordOnly
       ? wave === 0
-        ? Math.max(6, Math.floor(limit * 0.3))
-        : Math.max(4, Math.floor(limit * 0.2))
-      : wave === 0
-        ? Math.floor(limit * 0.65)
-        : Math.floor(limit * 0.35)
+        ? Math.floor(limit * 0.78)
+        : Math.floor(limit * 0.45)
+      : preferComAvailable
+        ? wave === 0
+          ? Math.floor(limit * 0.55)
+          : Math.floor(limit * 0.3)
+        : wave === 0
+          ? Math.floor(limit * 0.7)
+          : Math.floor(limit * 0.4)
 
-  // 4a. Selected world languages' authentic real roots
+  // 4a. Selected world languages' authentic real roots FIRST
   if (selectedLangRoots.length > 0) {
     const rotated = sortWithDna(selectedLangRoots.map((word) => ({ word })))
     for (const { word } of rotated) {
@@ -1011,14 +1055,15 @@ export function generateCandidates(
     }
   }
 
-  // 4b. Style-matched lexicon words
-  for (const entry of sortWithDna(toneEntries)) {
+  // 4b. Authentic real dictionary words from style lexicon FIRST (never coined words before real words)
+  const realToneEntries = toneEntries.filter((e) => e.isRealWord)
+  for (const entry of sortWithDna(realToneEntries)) {
     if (out.length >= realQuota) break
     const dna = primarySeed ? dnaSimilarity(primarySeed, entry.word) : 0
     add({
       stem: entry.word,
       isSingleWord: true,
-      isRealWord: entry.isRealWord,
+      isRealWord: true,
       isExact: false,
       relation: dna >= 72 ? 'dna' : rawTokens.length === 0 ? 'pattern' : 'tone',
       vibe: entry.vibe,
@@ -1026,13 +1071,17 @@ export function generateCandidates(
     })
   }
 
-  // 4c. When Real Words Only is ON and still under limit, draw from all 72 world languages' real roots
-  if (rules.realWordsOnly && out.length < limit) {
+  // 4c. Pull deeper authentic real words across world languages when single-word / real-word hunting
+  if (
+    (rules.realWordsOnly || (rules.singleWordOnly && activeLanguageCodes.length === 0)) &&
+    out.length < realQuota
+  ) {
     const allReal = rotateArray(
       WORLD_LANGUAGES.flatMap((lang) => lang.roots.map((r) => sanitizeStem(r)).filter(Boolean)),
       step * 17,
     )
     for (const word of allReal) {
+      if (out.length >= (rules.realWordsOnly ? limit : realQuota)) break
       add({
         stem: word,
         isSingleWord: true,
@@ -1106,7 +1155,7 @@ export function scoreCandidate(
   tld: string,
   query: string,
 ): { score: number; reasons: ReasonCode[] } {
-  let score = 42
+  let score = 30
   const reasons: ReasonCode[] = []
   const len = cand.stem.length
 
@@ -1123,8 +1172,13 @@ export function scoreCandidate(
   }
 
   if (cand.isSingleWord) {
-    score += 12
+    score += 10
     reasons.push('single_word')
+  }
+
+  // Real dictionary words always outrank coined single words of the same length
+  if (cand.isRealWord) {
+    score += 10
   }
 
   if (isPronounceable(cand.stem) && !cand.stem.includes('-')) {

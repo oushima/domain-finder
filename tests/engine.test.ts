@@ -139,6 +139,44 @@ describe('Candidate suggestion & brandability scoring', () => {
     expect(wave1.length).toBeGreaterThanOrEqual(16)
     expect(wave1.every((c) => !multiLang.some((m) => m.stem === c.stem))).toBe(true)
 
+    // Single-words mode leads with genuine real dictionary words first, and real words outrank coined words
+    const singleWave0 = generateCandidates(
+      '',
+      'any',
+      { ...createEmptyRules(), singleWordOnly: true },
+      20,
+      {
+        preferComAvailable: true,
+        wave: 0,
+      },
+    )
+    expect(singleWave0.slice(0, 12).every((c) => c.isRealWord)).toBe(true)
+    const realScore = scoreCandidate(
+      {
+        stem: 'apricity',
+        isSingleWord: true,
+        isRealWord: true,
+        isExact: false,
+        relation: 'tone',
+        vibe: 'solar',
+      },
+      'com',
+      '',
+    ).score
+    const coinedScore = scoreCandidate(
+      {
+        stem: 'velorixa',
+        isSingleWord: true,
+        isRealWord: false,
+        isExact: false,
+        relation: 'tone',
+        vibe: 'solar',
+      },
+      'com',
+      '',
+    ).score
+    expect(realScore).toBeGreaterThan(coinedScore)
+
     expect(dnaSimilarity('solis', 'lumen')).toBeGreaterThan(dnaSimilarity('solis', 'xkcd'))
     const dnaCands = generateCandidates(
       'solis',
