@@ -6,6 +6,7 @@ import { inspectDomainDeep, type DomainResult } from '../engine/scanner'
 import { fmt, t } from '../i18n'
 import { formatPrice } from '../lib/currency'
 import { lookupWordDefinition, type WordDefinition } from '../lib/definitions'
+import { buildHandleSkeleton, probeHandles, type HandleCheckResult } from '../lib/handles'
 
 const props = withDefaults(
   defineProps<{
@@ -28,8 +29,25 @@ const emit = defineEmits<{
 const deepLoading = ref(false)
 const defLoading = ref(false)
 const wordDef = ref<WordDefinition | null>(null)
+const handleChecks = ref<HandleCheckResult[]>([])
 let inspectAbort: AbortController | null = null
 let defAbort: AbortController | null = null
+let handleAbort: AbortController | null = null
+
+async function runHandleProbe(stem: string): Promise<void> {
+  handleAbort?.abort()
+  const controller = new AbortController()
+  handleAbort = controller
+  handleChecks.value = buildHandleSkeleton(stem)
+  try {
+    const probed = await probeHandles(stem, controller.signal)
+    if (!controller.signal.aborted) {
+      handleChecks.value = probed
+    }
+  } catch {
+    /* Keep skeleton state cleanly. */
+  }
+}
 
 async function runDefinitionLookup(stem: string): Promise<void> {
   defAbort?.abort()
@@ -73,6 +91,7 @@ watch(
   (dom) => {
     if (dom && props.domain) {
       void runDefinitionLookup(props.domain.stem)
+      void runHandleProbe(props.domain.stem)
       // Automatically enrich with deep RDAP + A/MX/TXT DNS on open if not already enriched
       if (!props.domain.mxRecords && !props.domain.dnsRecords && !props.domain.registrar) {
         void runDeepCheck(props.domain, false)
@@ -80,9 +99,11 @@ watch(
     } else {
       inspectAbort?.abort()
       defAbort?.abort()
+      handleAbort?.abort()
       deepLoading.value = false
       defLoading.value = false
       wordDef.value = null
+      handleChecks.value = []
     }
   },
 )
@@ -90,6 +111,7 @@ watch(
 onBeforeUnmount(() => {
   inspectAbort?.abort()
   defAbort?.abort()
+  handleAbort?.abort()
 })
 
 function formatDate(iso?: string): string {
@@ -112,21 +134,6 @@ const hasAnyDns = computed(() => {
   return Boolean(
     d.nameservers?.length || d.dnsRecords?.length || d.mxRecords?.length || d.txtRecords?.length,
   )
-})
-
-const handlePlatforms = computed(() => {
-  const stem = props.domain?.stem ?? ''
-  if (!stem) return []
-  return [
-    { name: 'GitHub', url: `https://github.com/${encodeURIComponent(stem)}` },
-    { name: 'X', url: `https://x.com/${encodeURIComponent(stem)}` },
-    { name: 'Instagram', url: `https://instagram.com/${encodeURIComponent(stem)}` },
-    { name: 'npm', url: `https://www.npmjs.com/package/${encodeURIComponent(stem)}` },
-    {
-      name: 'Product Hunt',
-      url: `https://www.producthunt.com/search?q=${encodeURIComponent(stem)}`,
-    },
-  ]
 })
 
 function cloudflareUrl(domain: string): string {
@@ -453,15 +460,34 @@ function icannUrl(domain: string): string {
         </div>
         <div class="flex flex-wrap gap-2">
           <a
-            v-for="platform in handlePlatforms"
-            :key="platform.name"
-            :href="platform.url"
+            v-for="item in handleChecks"
+            :key="item.platform"
+            :href="item.url"
             target="_blank"
             rel="noopener noreferrer"
-            class="h-8 px-3 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-muted)]/70 hover:border-[var(--accent-solar)]/50 hover:text-[var(--ink-primary)] text-xs font-medium text-[var(--ink-secondary)] inline-flex items-center gap-1.5 transition-colors"
+            class="h-8 px-3 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+            :class="
+              item.status === 'available'
+                ? 'border-[var(--status-avail-border)] bg-[var(--status-avail-bg)] text-[var(--status-avail-ink)] hover:opacity-90'
+                : item.status === 'taken'
+                  ? 'border-[var(--status-taken-border)] bg-[var(--status-taken-bg)] text-[var(--status-taken-ink)] hover:opacity-90'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-muted)]/70 text-[var(--ink-secondary)] hover:border-[var(--accent-solar)]/50 hover:text-[var(--ink-primary)]'
+            "
           >
-            <span>{{ platform.name }}</span>
-            <ExternalLink class="w-3 h-3 text-[var(--ink-muted)]" />
+            <span
+              v-if="item.status === 'available'"
+              class="w-1.5 h-1.5 rounded-full bg-[var(--status-avail-ink)] shrink-0"
+            />
+            <span
+              v-else-if="item.status === 'taken'"
+              class="w-1.5 h-1.5 rounded-full bg-[var(--status-taken-ink)] shrink-0"
+            />
+            <span
+              v-else-if="item.status === 'checking'"
+              class="w-1.5 h-1.5 rounded-full bg-[var(--ink-muted)] animate-pulse shrink-0"
+            />
+            <span>{{ item.platform }}</span>
+            <ExternalLink class="w-3 h-3 opacity-70" />
           </a>
         </div>
       </section>

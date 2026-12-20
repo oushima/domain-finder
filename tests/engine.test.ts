@@ -20,6 +20,7 @@ import { ja } from '../src/i18n/ja'
 import { nl } from '../src/i18n/nl'
 import { convertFromUsd, formatPrice } from '../src/lib/currency'
 import { isInflectionDefinition, stripHtml } from '../src/lib/definitions'
+import { buildHandleSkeleton, HANDLE_PLATFORMS } from '../src/lib/handles'
 import { WORLD_LANGUAGES } from '../src/lib/languages'
 import { buildShareUrl, parseShareUrl } from '../src/lib/shareUrl'
 import {
@@ -389,5 +390,12 @@ describe('Native localization parity & PWA version hash', () => {
     expect(isInflectionDefinition('(Noun) genitive singular of arx')).toBe(true)
     expect(isInflectionDefinition('(Noun) A Gaulish javelin')).toBe(false)
     expect(isInflectionDefinition('(Noun) a mediator , arbiter , umpire')).toBe(false)
+
+    // Verify 9-platform handle skeleton parity with solaris-mcp
+    const handles = buildHandleSkeleton('cissos')
+    expect(handles.length).toBe(HANDLE_PLATFORMS.length)
+    expect(handles.map((h) => h.platform)).toContain('Bluesky')
+    expect(handles.find((h) => h.platform === 'GitHub')?.status).toBe('checking')
+    expect(handles.find((h) => h.platform === 'X')?.status).toBe('manual_check')
   })
 })
