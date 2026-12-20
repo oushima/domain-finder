@@ -20,6 +20,12 @@ import { nl } from '../src/i18n/nl'
 import { convertFromUsd, formatPrice } from '../src/lib/currency'
 import { WORLD_LANGUAGES } from '../src/lib/languages'
 import { buildShareUrl, parseShareUrl } from '../src/lib/shareUrl'
+import {
+  computeLookSimilarity,
+  computeSoundSimilarity,
+  rankSimilarWords,
+  romanizeToStem,
+} from '../src/lib/similarity'
 import { extractBuildHash } from '../src/lib/version'
 
 describe('Pattern constraint engine', () => {
@@ -270,6 +276,8 @@ describe('Native localization parity & PWA version hash', () => {
         vibe: 'solar',
         tones: ['solar', 'minimal'],
         languages: ['ja', 'nl', 'is'],
+        similarityAxes: ['look', 'sound', 'meaning'],
+        similarityScope: 'selected',
         rules: {
           ...createEmptyRules(),
           startsWith: 's',
@@ -286,8 +294,75 @@ describe('Native localization parity & PWA version hash', () => {
     expect(parsed?.tlds).toEqual(['com', 'dev', 'nl'])
     expect(parsed?.tones).toEqual(['solar', 'minimal'])
     expect(parsed?.languages).toEqual(['ja', 'nl', 'is'])
+    expect(parsed?.similarityAxes).toEqual(['look', 'sound', 'meaning'])
+    expect(parsed?.similarityScope).toBe('selected')
     expect(parsed?.rules?.realWordsOnly).toBe(true)
     expect(parsed?.rules?.dnaMatch).toBe(true)
     expect(parsed?.rules?.positions[0]?.value).toBe('s')
+  })
+
+  it('finds similar looking, sounding, and meaning words across selected or all 78 languages', () => {
+    expect(computeLookSimilarity('euphoria', 'euforia')).toBeGreaterThan(
+      computeLookSimilarity('euphoria', 'tractor'),
+    )
+    expect(computeSoundSimilarity('euphoria', 'euforia')).toBe(99)
+    expect(computeSoundSimilarity('euphoria', 'astoria')).toBeGreaterThanOrEqual(60)
+
+    expect(romanizeToStem('たこうかん, takōkan')).toBe('takokan')
+    expect(romanizeToStem('ευφορία')).toBe('euforia')
+    expect(romanizeToStem('félicité')).toBe('felicite')
+
+    const dicts = new Map<string, string[]>([
+      ['en', ['gloria', 'astoria', 'euphonia', 'tractor', 'bliss']],
+      ['nl', ['euforie', 'verrukking', 'fiets']],
+      ['it', ['euforia', 'gioia', 'tavolo']],
+      ['ja', ['yuforia', 'kofuku', 'kuruma']],
+    ])
+    const remoteCloud = {
+      meaning: [
+        { stem: 'bliss', score: 96, language: 'en' },
+        { stem: 'verrukking', score: 90, language: 'nl' },
+        { stem: 'euforie', score: 94, language: 'nl' },
+        { stem: 'euforia', score: 94, language: 'it' },
+        { stem: 'kofuku', score: 88, language: 'ja' },
+      ],
+      sound: [{ stem: 'euphonia', score: 89, language: 'en' }],
+      look: [{ stem: 'euphora', score: 91, language: 'en' }],
+    }
+
+    // All languages + all 3 axes: multi-axis hits (euforia / euforie) rank at top alongside meaning & sound gems
+    const allMatches = rankSimilarWords({
+      seed: 'euphoria',
+      axes: ['look', 'sound', 'meaning'],
+      dictionaries: dicts,
+      allowedLanguages: null,
+      remoteCloud,
+      limit: 20,
+    })
+    expect(allMatches.some((m) => m.stem === 'euforia' && m.matchedAxes.length === 3)).toBe(true)
+    expect(allMatches.some((m) => m.stem === 'euforie' && m.matchedAxes.length === 3)).toBe(true)
+    expect(allMatches.some((m) => m.stem === 'bliss' && m.matchedAxes.includes('meaning'))).toBe(
+      true,
+    )
+    expect(allMatches.some((m) => m.stem === 'kofuku' && m.language === 'ja')).toBe(true)
+    expect(allMatches.some((m) => m.stem === 'tractor')).toBe(false)
+
+    // Selected languages only (nl + ja): strictly excludes en and it words
+    const nlJaOnly = rankSimilarWords({
+      seed: 'euphoria',
+      axes: ['look', 'sound', 'meaning'],
+      dictionaries: dicts,
+      allowedLanguages: new Set(['nl', 'ja']),
+      remoteCloud,
+      limit: 20,
+    })
+    expect(nlJaOnly.length).toBeGreaterThanOrEqual(3)
+    expect(nlJaOnly.every((m) => m.language === 'nl' || m.language === 'ja')).toBe(true)
+
+    // Verify all-core.txt covers all 78 languages
+    const allCorePath = join(process.cwd(), 'public', 'dicts', 'all-core.txt')
+    expect(existsSync(allCorePath)).toBe(true)
+    const coreLines = readFileSync(allCorePath, 'utf8').split('\n').filter(Boolean)
+    expect(coreLines.length).toBe(WORLD_LANGUAGES.length)
   })
 })

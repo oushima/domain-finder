@@ -68,6 +68,27 @@ export interface Messages {
     languagesCount: string
     selectedCount: string
   }
+  similarity: {
+    label: string
+    title: string
+    subtitle: string
+    lookLabel: string
+    lookShort: string
+    lookDesc: string
+    soundLabel: string
+    soundShort: string
+    soundDesc: string
+    meaningLabel: string
+    meaningShort: string
+    meaningDesc: string
+    scopeLabel: string
+    scopeAll: string
+    scopeSelected: string
+    scopeSelectedEmpty: string
+    clear: string
+    allThree: string
+    emptyHint: string
+  }
   tldCategories: {
     popular: string
     tech: string
@@ -170,6 +191,9 @@ export interface Messages {
     premium_tld: string
     exact_match: string
     similar_tone: string
+    similar_look: string
+    similar_sound: string
+    similar_meaning: string
     visual_twin: string
     same_dna: string
     domain_hack: string

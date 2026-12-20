@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'solaris-shell-v14'
+const SHELL_CACHE = 'solaris-shell-v15'
 const APP_NAV_PATH = /^(?:|index\.html)$/
 
 self.addEventListener('install', () => {

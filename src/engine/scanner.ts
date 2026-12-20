@@ -1,4 +1,4 @@
-import type { PatternRules } from './patterns'
+import { sanitizeStem, type PatternRules } from './patterns'
 import {
   findDomainHacks,
   generateCandidates,
@@ -9,7 +9,14 @@ import {
   type VibeId,
 } from './suggest'
 import { getTldInfo } from './tlds'
-import { loadDictionariesForScan } from '../lib/dictionaries'
+import { loadAllLanguagesCoreDictionaries, loadDictionariesForScan } from '../lib/dictionaries'
+import {
+  fetchRemoteSimilarityCloud,
+  rankSimilarWords,
+  type SimilarityAxis,
+  type SimilarityLangScope,
+  type SimilarWordMatch,
+} from '../lib/similarity'
 
 export type AvailabilityStatus = 'checking' | 'available' | 'taken' | 'unknown'
 
@@ -37,6 +44,7 @@ export interface DomainResult {
   relation: 'exact' | 'tone' | 'visual' | 'hack' | 'pattern' | 'dna'
   vibe: StyleTone
   matchHint?: string
+  language?: string
   wholesaleUsd: number
   renewalUsd: number
 }
@@ -638,6 +646,7 @@ function buildPlaceholders(jobs: ScanJob[], query: string): DomainResult[] {
       relation: cand.relation,
       vibe: cand.vibe,
       matchHint: cand.matchHint,
+      language: cand.language,
       wholesaleUsd: info.wholesaleUsd,
       renewalUsd: info.renewalUsd,
     }
@@ -744,6 +753,8 @@ export async function runDomainScan(
     vibe: VibeId
     tones?: StyleTone[]
     languages?: string[]
+    similarityAxes?: SimilarityAxis[]
+    similarityScope?: SimilarityLangScope
     rules: PatternRules
     limit?: number
     wave?: number
@@ -760,6 +771,8 @@ export async function runDomainScan(
   const startWave = params.wave ?? 0
   const tones = params.tones ?? (params.vibe !== 'any' ? [params.vibe] : [])
   const languages = params.languages ?? []
+  const similarityAxes = params.similarityAxes ?? []
+  const similarityScope: SimilarityLangScope = params.similarityScope ?? 'all'
   const preferComAvailable = tlds.some((t) => ['com', 'net', 'org', 'co'].includes(t))
   const seenStems = new Set<string>(params.excludeStems)
   const jobSeen = new Set<string>()
@@ -767,9 +780,46 @@ export async function runDomainScan(
   // instead of repeating the first lexicon entry every time.
   const emptySeedOffset = !params.query.trim() ? Math.floor(Math.random() * 113) + 1 : 0
 
-  // Lazy-load full dictionaries (4k-10k real words per language, cached in IndexedDB) before generating candidates
-  const extraDictionaries = await loadDictionariesForScan(languages)
+  const primarySeed =
+    !params.query.includes(',') && !params.query.includes('\n') ? sanitizeStem(params.query) : ''
+  const useSimilarity = similarityAxes.length > 0 && primarySeed.length >= 2
+
+  // Lazy-load full dictionaries & (when Similarity is active) remote semantic/phonetic cloud in parallel
+  const useAllLangsForSim = useSimilarity && similarityScope === 'all'
+  const simTargetLangs =
+    useSimilarity && similarityScope === 'selected'
+      ? languages.length > 0
+        ? languages
+        : ['en']
+      : languages
+  const needMultilingualCloud =
+    useSimilarity && (useAllLangsForSim || simTargetLangs.some((c) => c !== 'en'))
+
+  const [extraDictionaries, simDictionaries, remoteCloud] = await Promise.all([
+    loadDictionariesForScan(languages),
+    useAllLangsForSim
+      ? loadAllLanguagesCoreDictionaries()
+      : useSimilarity
+        ? loadDictionariesForScan(simTargetLangs)
+        : Promise.resolve(null),
+    useSimilarity
+      ? fetchRemoteSimilarityCloud(primarySeed, similarityAxes, needMultilingualCloud, signal)
+      : Promise.resolve(undefined),
+  ])
   if (signal.aborted) return
+
+  let similarMatches: SimilarWordMatch[] | undefined
+  if (useSimilarity && simDictionaries) {
+    const allowedSet = useAllLangsForSim ? null : new Set(simTargetLangs)
+    similarMatches = rankSimilarWords({
+      seed: primarySeed,
+      axes: similarityAxes,
+      dictionaries: simDictionaries,
+      allowedLanguages: allowedSet,
+      remoteCloud,
+      limit: Math.max(limit + 60, 180),
+    })
+  }
 
   const buildWaveJobs = (waveIdx: number, waveLimit: number): ScanJob[] => {
     const candidates = generateCandidates(params.query, params.vibe, params.rules, waveLimit, {
@@ -780,6 +830,7 @@ export async function runDomainScan(
       excludeStems: seenStems,
       preferComAvailable,
       extraDictionaries,
+      similarMatches,
     })
     const jobs: ScanJob[] = []
 

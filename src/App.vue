@@ -35,6 +35,7 @@ import PatternBuilder from './components/PatternBuilder.vue'
 import SegmentedControl from './components/SegmentedControl.vue'
 import ShortcutsModal from './components/ShortcutsModal.vue'
 import ShortlistDrawer from './components/ShortlistDrawer.vue'
+import SimilarityMenu from './components/SimilarityMenu.vue'
 import ToneLanguageMenu from './components/ToneLanguageMenu.vue'
 import TopPicksStrip from './components/TopPicksStrip.vue'
 import {
@@ -74,6 +75,7 @@ import {
 } from './lib/db'
 import { MOTION, pressSpring, springTo } from './lib/motion'
 import { buildShareUrl, parseShareUrl } from './lib/shareUrl'
+import type { SimilarityAxis, SimilarityLangScope } from './lib/similarity'
 import { resolvedTheme, setTheme, themeMode, type ThemeMode } from './lib/theme'
 import { updateAvailable, watchBuildUpdates } from './lib/version'
 
@@ -83,6 +85,8 @@ const selectedTlds = ref<string[]>([...DEFAULT_TLDS])
 const rules = ref<PatternRules>(createEmptyRules())
 const selectedTones = ref<StyleTone[]>([])
 const selectedLanguages = ref<string[]>([])
+const similarityAxes = ref<SimilarityAxis[]>([])
+const similarityScope = ref<SimilarityLangScope>('all')
 const vibe = computed<VibeId>(() => selectedTones.value[0] ?? 'any')
 const availabilityFilter = ref<'all' | 'available' | 'taken'>('all')
 const sortBy = ref<'best' | 'shortest' | 'price'>('best')
@@ -474,12 +478,13 @@ const hasAnyActiveFilters = computed(() => {
     hasAnyRules(rules.value) ||
     selectedTones.value.length > 0 ||
     selectedLanguages.value.length > 0 ||
+    similarityAxes.value.length > 0 ||
     availabilityFilter.value !== 'all' ||
     sortBy.value !== 'best'
   )
 })
 
-const quickExamples = ['nordic', 'lumen.dev', 'kanso', 'velox.ai']
+const quickExamples = ['euphoria', 'lumen.dev', 'kanso', 'velox.ai']
 
 function saveShortlist(): void {
   void saveShortlistDb(shortlist.value)
@@ -501,6 +506,8 @@ function persistWorkspace(): void {
     vibe: vibe.value,
     selectedTones: selectedTones.value,
     selectedLanguages: selectedLanguages.value,
+    similarityAxes: similarityAxes.value,
+    similarityScope: similarityScope.value,
     availabilityFilter: availabilityFilter.value,
     sortBy: sortBy.value,
     themeMode: themeMode.value,
@@ -515,6 +522,8 @@ function confirmResetAllFilters(): void {
   rules.value = createEmptyRules()
   selectedTones.value = []
   selectedLanguages.value = []
+  similarityAxes.value = []
+  similarityScope.value = 'all'
   availabilityFilter.value = 'all'
   sortBy.value = 'best'
   persistWorkspace()
@@ -538,6 +547,8 @@ async function handleSavePreset(name: string, presetRules: PatternRules): Promis
     vibe: vibe.value,
     selectedTones: [...selectedTones.value],
     selectedLanguages: [...selectedLanguages.value],
+    similarityAxes: [...similarityAxes.value],
+    similarityScope: similarityScope.value,
   }
   await savePresetDb(preset)
   savedPresets.value = [preset, ...savedPresets.value]
@@ -558,6 +569,8 @@ function handleLoadPreset(preset: FilterPreset): void {
       ? [preset.vibe]
       : []
   selectedLanguages.value = preset.selectedLanguages ? [...preset.selectedLanguages] : []
+  similarityAxes.value = preset.similarityAxes ? [...preset.similarityAxes] : []
+  similarityScope.value = preset.similarityScope === 'selected' ? 'selected' : 'all'
   persistWorkspace()
   void triggerScan(true)
 }
@@ -621,6 +634,8 @@ async function triggerScan(allowEmpty = false): Promise<void> {
         vibe: vibe.value,
         tones: selectedTones.value,
         languages: selectedLanguages.value,
+        similarityAxes: similarityAxes.value,
+        similarityScope: similarityScope.value,
         rules: rules.value,
         wave: 0,
       },
@@ -735,6 +750,8 @@ async function scanMoreIdeas(): Promise<void> {
         vibe: vibe.value,
         tones: selectedTones.value,
         languages: selectedLanguages.value,
+        similarityAxes: similarityAxes.value,
+        similarityScope: similarityScope.value,
         rules: rules.value,
         limit: 100,
         wave: scanWave.value,
@@ -851,7 +868,25 @@ function onUpdateTones(next: StyleTone[]): void {
 
 function onUpdateLanguages(next: string[]): void {
   selectedLanguages.value = next
+  // If user picks specific languages while Similarity is active, switch scope to selected automatically
+  if (next.length > 0 && similarityAxes.value.length > 0) {
+    similarityScope.value = 'selected'
+  }
   void triggerScan(true)
+}
+
+function onUpdateSimilarityAxes(next: SimilarityAxis[]): void {
+  similarityAxes.value = next
+  if (query.value.trim()) {
+    void triggerScan()
+  }
+}
+
+function onUpdateSimilarityScope(next: SimilarityLangScope): void {
+  similarityScope.value = next
+  if (query.value.trim() && similarityAxes.value.length > 0) {
+    void triggerScan()
+  }
 }
 
 function toggleSave(item: DomainResult): void {
@@ -893,6 +928,8 @@ async function copyShareSearchLink(): Promise<void> {
       vibe: vibe.value,
       tones: selectedTones.value,
       languages: selectedLanguages.value,
+      similarityAxes: similarityAxes.value,
+      similarityScope: similarityScope.value,
       rules: rules.value,
     },
     location.href,
@@ -931,6 +968,9 @@ function clearShortlist(): void {
 function exploreSimilarFromInspector(stem: string): void {
   inspectedDomain.value = null
   query.value = stem
+  if (similarityAxes.value.length === 0) {
+    similarityAxes.value = ['look', 'sound', 'meaning']
+  }
   void triggerScan()
 }
 
@@ -998,6 +1038,8 @@ watch(
     rules,
     selectedTones,
     selectedLanguages,
+    similarityAxes,
+    similarityScope,
     availabilityFilter,
     sortBy,
     themeMode,
@@ -1032,6 +1074,8 @@ onMounted(async () => {
     rules.value = ws.rules
     selectedTones.value = ws.selectedTones ?? (ws.vibe !== 'any' ? [ws.vibe] : [])
     selectedLanguages.value = ws.selectedLanguages ?? []
+    similarityAxes.value = ws.similarityAxes ?? []
+    similarityScope.value = ws.similarityScope ?? 'all'
     availabilityFilter.value = ws.availabilityFilter
     sortBy.value = ws.sortBy
     query.value = ws.query
@@ -1048,6 +1092,8 @@ onMounted(async () => {
     if (fromUrl.tones) selectedTones.value = fromUrl.tones
     else if (fromUrl.vibe && fromUrl.vibe !== 'any') selectedTones.value = [fromUrl.vibe]
     if (fromUrl.languages) selectedLanguages.value = fromUrl.languages
+    if (fromUrl.similarityAxes) similarityAxes.value = fromUrl.similarityAxes
+    if (fromUrl.similarityScope) similarityScope.value = fromUrl.similarityScope
     if (fromUrl.rules) rules.value = fromUrl.rules
   }
 
@@ -1377,16 +1423,25 @@ onBeforeUnmount(() => {
             </template>
           </DropdownMenu>
 
+          <!-- Multi-Select Look / Sound / Meaning Similarity Selector -->
+          <SimilarityMenu
+            :axes="similarityAxes"
+            :scope="similarityScope"
+            :selected-languages="selectedLanguages"
+            :has-query="Boolean(query.trim())"
+            full-width-mobile
+            @update:axes="onUpdateSimilarityAxes"
+            @update:scope="onUpdateSimilarityScope"
+          />
+
           <!-- Multi-Select Tone & World Languages Selector -->
-          <div class="col-span-2 sm:col-span-1 sm:w-auto">
-            <ToneLanguageMenu
-              :tones="selectedTones"
-              :languages="selectedLanguages"
-              full-width-mobile
-              @update:tones="onUpdateTones"
-              @update:languages="onUpdateLanguages"
-            />
-          </div>
+          <ToneLanguageMenu
+            :tones="selectedTones"
+            :languages="selectedLanguages"
+            full-width-mobile
+            @update:tones="onUpdateTones"
+            @update:languages="onUpdateLanguages"
+          />
 
           <!-- Availability Physics Segmented Control (full-width row on mobile, inline on sm+) -->
           <div class="col-span-2 sm:col-span-1 sm:w-auto">
@@ -1665,7 +1720,11 @@ onBeforeUnmount(() => {
     <DomainInspector
       :domain="inspectedDomain"
       :saved="inspectedDomain ? savedSet.has(inspectedDomain.domain) : false"
-      :preferred-languages="selectedLanguages"
+      :preferred-languages="
+        inspectedDomain?.language
+          ? [inspectedDomain.language, ...selectedLanguages]
+          : selectedLanguages
+      "
       @close="inspectedDomain = null"
       @toggle-save="toggleSave"
       @explore-similar="exploreSimilarFromInspector"

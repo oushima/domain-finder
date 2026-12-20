@@ -1,5 +1,6 @@
 import { createEmptyRules, resolveWordOrigin, type PatternRules } from '../engine/patterns'
 import type { StyleTone, VibeId } from '../engine/suggest'
+import type { SimilarityAxis, SimilarityLangScope } from './similarity'
 
 export interface SharedSearchState {
   query: string
@@ -7,8 +8,12 @@ export interface SharedSearchState {
   vibe: VibeId
   tones?: StyleTone[]
   languages?: string[]
+  similarityAxes?: SimilarityAxis[]
+  similarityScope?: SimilarityLangScope
   rules: PatternRules
 }
+
+const VALID_SIM_AXES = new Set<SimilarityAxis>(['look', 'sound', 'meaning'])
 
 const VALID_STYLE_TONES = new Set<StyleTone>([
   'solar',
@@ -31,6 +36,12 @@ export function buildShareUrl(state: SharedSearchState, baseHref: string): strin
   }
   if (state.languages && state.languages.length > 0) {
     url.searchParams.set('langs', state.languages.join(','))
+  }
+  if (state.similarityAxes && state.similarityAxes.length > 0) {
+    url.searchParams.set('sim', state.similarityAxes.join(','))
+    if (state.similarityScope === 'selected') {
+      url.searchParams.set('simScope', 'selected')
+    }
   }
   const r = state.rules
   if (r.contains.length > 0) url.searchParams.set('has', r.contains.join(','))
@@ -63,6 +74,8 @@ export function parseShareUrl(href: string): Partial<SharedSearchState> | null {
       'vibe',
       'tones',
       'langs',
+      'sim',
+      'simScope',
       'has',
       'no',
       'sw',
@@ -151,12 +164,24 @@ export function parseShareUrl(href: string): Partial<SharedSearchState> | null {
           .filter(Boolean)
       : undefined
 
+    const similarityAxes: SimilarityAxis[] = p.get('sim')
+      ? p
+          .get('sim')!
+          .split(',')
+          .map((x) => x.trim().toLowerCase())
+          .filter((x): x is SimilarityAxis => VALID_SIM_AXES.has(x as SimilarityAxis))
+      : []
+    const similarityScope: SimilarityLangScope =
+      p.get('simScope') === 'selected' ? 'selected' : 'all'
+
     return {
       query: p.get('q') ?? '',
       tlds,
       vibe: tones[0] ?? 'any',
       tones,
       languages,
+      similarityAxes,
+      similarityScope,
       rules,
     }
   } catch {

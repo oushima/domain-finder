@@ -9,6 +9,7 @@ import {
 import { getTldInfo } from './tlds'
 import { getLanguageProfile, WORLD_LANGUAGES, type LanguageProfile } from '../lib/languages'
 import { getCachedDictionary, isLoadedDictionaryWord } from '../lib/dictionaries'
+import type { SimilarityAxis, SimilarWordMatch } from '../lib/similarity'
 
 export type StyleTone = 'solar' | 'minimal' | 'tech' | 'nature' | 'craft' | 'playful'
 
@@ -22,6 +23,9 @@ export type ReasonCode =
   | 'premium_tld'
   | 'exact_match'
   | 'similar_tone'
+  | 'similar_look'
+  | 'similar_sound'
+  | 'similar_meaning'
   | 'visual_twin'
   | 'same_dna'
   | 'domain_hack'
@@ -35,6 +39,8 @@ export interface Candidate {
   vibe: StyleTone
   dnaScore?: number
   matchHint?: string
+  language?: string
+  similarityAxes?: SimilarityAxis[]
 }
 
 export interface GenerateOptions {
@@ -45,6 +51,7 @@ export interface GenerateOptions {
   excludeStems?: Set<string>
   preferComAvailable?: boolean
   extraDictionaries?: Map<string, string[]>
+  similarMatches?: SimilarWordMatch[]
 }
 
 interface LexiconEntry {
@@ -891,6 +898,32 @@ export function generateCandidates(
     }
   }
 
+  // 1b. Dedicated Look / Sound / Meaning similarity matches (ranked across selected or all 78 languages)
+  if (primarySeed && options.similarMatches && options.similarMatches.length > 0 && !inventedOnly) {
+    const simPool =
+      wave === 0 ? options.similarMatches : rotateArray(options.similarMatches, wave * 29)
+    for (const m of simPool) {
+      if (out.length >= limit) break
+      const primaryRel = m.matchedAxes.includes('meaning')
+        ? 'tone'
+        : m.matchedAxes.includes('sound')
+          ? 'dna'
+          : 'visual'
+      add({
+        stem: m.stem,
+        isSingleWord: true,
+        isRealWord: m.isRealWord,
+        isExact: false,
+        relation: primaryRel,
+        vibe: resolvedVibe,
+        dnaScore: m.compositeScore,
+        matchHint: primarySeed,
+        language: m.language,
+        similarityAxes: m.matchedAxes,
+      })
+    }
+  }
+
   // 2. If DNA Match is active with a seed query, rank lexicon + selected language roots by DNA
   if (primarySeed && rules.dnaMatch && wave === 0 && !inventedOnly) {
     const pool = [
@@ -1045,6 +1078,7 @@ export function generateCandidates(
   // ALWAYS surface real available domains instead of 22 taken 4-letter dictionary words!
   const seedPool = [
     ...(primarySeed ? [primarySeed] : []),
+    ...(options.similarMatches ? options.similarMatches.slice(0, 60).map((m) => m.stem) : []),
     ...selectedLangRoots.slice(0, 180),
     ...toneEntries.map((e) => e.word),
   ]
@@ -1269,7 +1303,19 @@ export function scoreCandidate(
 
   if (cand.isExact) {
     score += 16
-    reasons.push('exact_match')
+    reasons.unshift('exact_match')
+  } else if (cand.similarityAxes && cand.similarityAxes.length > 0) {
+    // Put Look / Sound / Meaning reasons first so users immediately see why each match surfaced
+    const simBonus = Math.min(
+      20,
+      Math.round((cand.dnaScore ?? 70) / 5) + (cand.similarityAxes.length - 1) * 4,
+    )
+    score += simBonus
+    const simReasons: ReasonCode[] = []
+    if (cand.similarityAxes.includes('meaning')) simReasons.push('similar_meaning')
+    if (cand.similarityAxes.includes('sound')) simReasons.push('similar_sound')
+    if (cand.similarityAxes.includes('look')) simReasons.push('similar_look')
+    reasons.unshift(...simReasons)
   } else if (cand.relation === 'dna') {
     score += 13
     reasons.push('same_dna')

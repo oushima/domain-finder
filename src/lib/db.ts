@@ -2,6 +2,7 @@ import { createEmptyRules, type PatternRules } from '../engine/patterns'
 import type { DomainResult } from '../engine/scanner'
 import type { StyleTone, VibeId } from '../engine/suggest'
 import { DEFAULT_TLDS } from '../engine/tlds'
+import type { SimilarityAxis, SimilarityLangScope } from './similarity'
 
 const DB_NAME = 'solis-domain-db'
 const DB_VERSION = 1
@@ -15,6 +16,8 @@ export interface WorkspaceState {
   vibe: VibeId
   selectedTones?: StyleTone[]
   selectedLanguages?: string[]
+  similarityAxes?: SimilarityAxis[]
+  similarityScope?: SimilarityLangScope
   availabilityFilter: 'all' | 'available' | 'taken'
   sortBy: 'best' | 'shortest' | 'price'
   themeMode?: 'auto' | 'light' | 'dark'
@@ -31,6 +34,8 @@ export interface FilterPreset {
   vibe: VibeId
   selectedTones?: StyleTone[]
   selectedLanguages?: string[]
+  similarityAxes?: SimilarityAxis[]
+  similarityScope?: SimilarityLangScope
 }
 
 let dbPromise: Promise<IDBDatabase | null> | null = null
@@ -113,6 +118,8 @@ const VALID_STYLE_TONES = new Set<StyleTone>([
   'playful',
 ])
 
+const VALID_SIM_AXES = new Set<SimilarityAxis>(['look', 'sound', 'meaning'])
+
 export async function loadWorkspaceState(): Promise<WorkspaceState | null> {
   const raw = await kvGet<Partial<WorkspaceState> & { vibe?: string }>('workspace')
   if (!raw) return null
@@ -123,6 +130,11 @@ export async function loadWorkspaceState(): Promise<WorkspaceState | null> {
   let selectedLanguages: string[] = Array.isArray(raw.selectedLanguages)
     ? raw.selectedLanguages.filter((c): c is string => typeof c === 'string' && c.length > 0)
     : []
+  const similarityAxes: SimilarityAxis[] = Array.isArray(raw.similarityAxes)
+    ? raw.similarityAxes.filter((a): a is SimilarityAxis => VALID_SIM_AXES.has(a as SimilarityAxis))
+    : []
+  const similarityScope: SimilarityLangScope =
+    raw.similarityScope === 'selected' ? 'selected' : 'all'
   if (selectedTones.length === 0 && selectedLanguages.length === 0 && raw.vibe) {
     const legacyVibe = String(raw.vibe)
     if (legacyVibe === 'japanese') selectedLanguages = ['ja']
@@ -154,6 +166,8 @@ export async function loadWorkspaceState(): Promise<WorkspaceState | null> {
     vibe: cleanVibe,
     selectedTones,
     selectedLanguages,
+    similarityAxes,
+    similarityScope,
     availabilityFilter:
       raw.availabilityFilter === 'available' || raw.availabilityFilter === 'taken'
         ? raw.availabilityFilter

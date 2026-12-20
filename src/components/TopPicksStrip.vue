@@ -127,8 +127,14 @@ function onHeartClick(event: MouseEvent, item: DomainResult): void {
               {{ item.stem
               }}<span class="font-mono text-[var(--accent-solar)]">.{{ item.tld }}</span>
             </p>
-            <p class="text-xs text-[var(--ink-secondary)] mt-1 truncate">
-              {{ item.reasons.map((r) => t.reasons[r]).join(' · ') }}
+            <p class="text-xs text-[var(--ink-secondary)] mt-1 flex items-center gap-1.5">
+              <span
+                v-if="item.language"
+                class="px-1.5 py-[1px] rounded bg-[var(--bg-muted)] border border-[var(--border-subtle)] font-mono text-[10px] uppercase text-[var(--ink-secondary)] shrink-0"
+              >
+                {{ item.language }}
+              </span>
+              <span class="truncate">{{ item.reasons.map((r) => t.reasons[r]).join(' · ') }}</span>
             </p>
           </button>
         </div>
