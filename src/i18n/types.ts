@@ -330,6 +330,14 @@ export interface Messages {
     edgeRefreshTip: string
     chromeTitle: string
     chromeSteps: string[]
+    braveTitle: string
+    braveSteps: string[]
+    operaVivaldiTitle: string
+    operaVivaldiSteps: string[]
+    firefoxTitle: string
+    firefoxSteps: string[]
+    androidTitle: string
+    androidSteps: string[]
     iosTitle: string
     iosSteps: string[]
     macSafariTitle: string

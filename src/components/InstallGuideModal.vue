@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Check, Copy, Download, Monitor, Smartphone } from '@lucide/vue'
+import { Check, Copy, Download, Globe, Monitor, Smartphone } from '@lucide/vue'
 import LiquidGlassSheet from './LiquidGlassSheet.vue'
 import { t } from '../i18n'
 
@@ -36,12 +36,27 @@ const isStandalone = computed(() => {
   )
 })
 
-const detectedBrowser = computed<'edge' | 'chrome' | 'ios' | 'mac-safari' | 'other'>(() => {
+type BrowserId =
+  | 'edge'
+  | 'chrome'
+  | 'brave'
+  | 'opera-vivaldi'
+  | 'firefox'
+  | 'android'
+  | 'ios'
+  | 'mac-safari'
+  | 'other'
+
+const detectedBrowser = computed<BrowserId>(() => {
   if (typeof navigator === 'undefined') return 'other'
   const ua = navigator.userAgent
-  if (/Edg\//i.test(ua)) return 'edge'
   if (/iPhone|iPad|iPod/i.test(ua)) return 'ios'
-  if (/Chrome\//i.test(ua) && !/Edg\//i.test(ua)) return 'chrome'
+  if (/Android/i.test(ua)) return 'android'
+  if (/Edg\//i.test(ua)) return 'edge'
+  if ('brave' in navigator) return 'brave'
+  if (/Vivaldi|OPR\//i.test(ua)) return 'opera-vivaldi'
+  if (/Firefox\//i.test(ua)) return 'firefox'
+  if (/Chrome\//i.test(ua)) return 'chrome'
   if (/Safari\//i.test(ua) && /Macintosh/i.test(ua)) return 'mac-safari'
   return 'other'
 })
@@ -54,7 +69,7 @@ const orderedGuides = computed(() => {
       title: t.value.installGuide.edgeTitle,
       steps: t.value.installGuide.edgeSteps,
       tip: t.value.installGuide.edgeRefreshTip,
-      manageUrl: 'edge://apps',
+      manageUrls: ['edge://apps'],
     },
     {
       id: 'chrome' as const,
@@ -62,15 +77,23 @@ const orderedGuides = computed(() => {
       title: t.value.installGuide.chromeTitle,
       steps: t.value.installGuide.chromeSteps,
       tip: '',
-      manageUrl: 'chrome://apps',
+      manageUrls: ['chrome://apps'],
     },
     {
-      id: 'ios' as const,
-      icon: Smartphone,
-      title: t.value.installGuide.iosTitle,
-      steps: t.value.installGuide.iosSteps,
+      id: 'brave' as const,
+      icon: Monitor,
+      title: t.value.installGuide.braveTitle,
+      steps: t.value.installGuide.braveSteps,
       tip: '',
-      manageUrl: '',
+      manageUrls: ['brave://apps'],
+    },
+    {
+      id: 'opera-vivaldi' as const,
+      icon: Monitor,
+      title: t.value.installGuide.operaVivaldiTitle,
+      steps: t.value.installGuide.operaVivaldiSteps,
+      tip: '',
+      manageUrls: ['vivaldi://apps', 'opera://apps'],
     },
     {
       id: 'mac-safari' as const,
@@ -78,7 +101,31 @@ const orderedGuides = computed(() => {
       title: t.value.installGuide.macSafariTitle,
       steps: t.value.installGuide.macSafariSteps,
       tip: '',
-      manageUrl: '',
+      manageUrls: [] as string[],
+    },
+    {
+      id: 'ios' as const,
+      icon: Smartphone,
+      title: t.value.installGuide.iosTitle,
+      steps: t.value.installGuide.iosSteps,
+      tip: '',
+      manageUrls: [] as string[],
+    },
+    {
+      id: 'android' as const,
+      icon: Smartphone,
+      title: t.value.installGuide.androidTitle,
+      steps: t.value.installGuide.androidSteps,
+      tip: '',
+      manageUrls: [] as string[],
+    },
+    {
+      id: 'firefox' as const,
+      icon: Globe,
+      title: t.value.installGuide.firefoxTitle,
+      steps: t.value.installGuide.firefoxSteps,
+      tip: '',
+      manageUrls: [] as string[],
     },
   ]
   const detected = detectedBrowser.value
@@ -145,19 +192,22 @@ const orderedGuides = computed(() => {
               <span>{{ guide.title }}</span>
             </p>
 
-            <button
-              v-if="guide.manageUrl"
-              type="button"
-              class="h-8 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-muted)] hover:border-[var(--accent-solar)] text-xs font-mono font-semibold text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-              @click="copyAppUrl(guide.manageUrl)"
-            >
-              <span>{{ guide.manageUrl }}</span>
-              <Check
-                v-if="copiedUrl === guide.manageUrl"
-                class="w-3.5 h-3.5 text-[var(--status-avail-ink)]"
-              />
-              <Copy v-else class="w-3.5 h-3.5 text-[var(--ink-muted)]" />
-            </button>
+            <div v-if="guide.manageUrls.length > 0" class="flex flex-wrap items-center gap-1.5">
+              <button
+                v-for="url in guide.manageUrls"
+                :key="url"
+                type="button"
+                class="h-8 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-muted)] hover:border-[var(--accent-solar)] text-xs font-mono font-semibold text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                @click="copyAppUrl(url)"
+              >
+                <span>{{ url }}</span>
+                <Check
+                  v-if="copiedUrl === url"
+                  class="w-3.5 h-3.5 text-[var(--status-avail-ink)]"
+                />
+                <Copy v-else class="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+              </button>
+            </div>
           </div>
 
           <ol

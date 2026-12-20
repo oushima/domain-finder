@@ -386,6 +386,26 @@ export const enUS: Messages = {
       'Click the install icon on the right side of the address bar, or open ⋮ → Cast, save, and share → Install page as app.',
       'To refresh an older shortcut, remove it at chrome://apps and reinstall from this URL.',
     ],
+    braveTitle: 'Brave',
+    braveSteps: [
+      'Click the install icon in the address bar, or open ☰ → Save and share → Install Solaris.',
+      'To refresh an older shortcut, open brave://apps, uninstall the old entry, and reinstall from this URL.',
+    ],
+    operaVivaldiTitle: 'Vivaldi & Opera',
+    operaVivaldiSteps: [
+      'Click the install icon in the address bar (in Vivaldi you can also right-click the tab → Install Solaris).',
+      'To refresh an older shortcut, remove it at vivaldi://apps or opera://apps and reinstall.',
+    ],
+    firefoxTitle: 'Firefox',
+    firefoxSteps: [
+      'On Android: tap the ⋮ menu → Install (or Add to Home screen).',
+      'On desktop: Firefox does not ship built-in standalone PWA installs on macOS/Windows; bookmark Solaris or use Edge, Chrome, Brave, or Safari for a Dock app.',
+    ],
+    androidTitle: 'Android (Chrome / Edge / Samsung Internet)',
+    androidSteps: [
+      'Tap the browser menu (⋮ or ☰) → Install app or Add to Home screen.',
+      'App code updates automatically on launch. If an icon changes, uninstall the old shortcut and add it again.',
+    ],
     iosTitle: 'iPhone & iPad (Safari)',
     iosSteps: [
       'Tap the Share button at the bottom of Safari, then choose Add to Home Screen.',

@@ -381,6 +381,26 @@ export const ja: Messages = {
       'アドレスバー右端のインストールアイコン、または「⋮」→「キャスト、保存、共有」→「ページをアプリとしてインストール」を選択します。',
       '古いショートカットを更新したい場合は chrome://apps から削除し、このURLから再度追加してください。',
     ],
+    braveTitle: 'Brave',
+    braveSteps: [
+      'アドレスバーのインストールアイコン、または「☰」→「保存して共有」→「Solarisをインストール」を選択します。',
+      '古いアイコンを更新したい場合は brave://apps から削除して再インストールしてください。',
+    ],
+    operaVivaldiTitle: 'Vivaldi・Opera',
+    operaVivaldiSteps: [
+      'アドレスバーのインストールアイコンをクリックします（Vivaldiではタブを右クリック→「Solarisをインストール」も可能です）。',
+      '更新時は vivaldi://apps または opera://apps から古いアプリを削除して再追加してください。',
+    ],
+    firefoxTitle: 'Firefox',
+    firefoxSteps: [
+      'Android版: 「⋮」メニュー →「インストール」（または「ホーム画面に追加」）をタップします。',
+      'デスクトップ版: macOS/WindowsのFirefoxには標準の単独アプリ化機能がないため、ブックマークするか Edge・Chrome・Brave・Safari をご利用ください。',
+    ],
+    androidTitle: 'Android（Chrome / Edge / Samsung Internet）',
+    androidSteps: [
+      'ブラウザメニュー（⋮ または ☰）→「アプリをインストール」または「ホーム画面に追加」をタップします。',
+      'コードは自動更新されます。アイコンが変わった場合は古いショートカットを削除して再度追加してください。',
+    ],
     iosTitle: 'iPhone・iPad（Safari）',
     iosSteps: [
       'Safari下部の共有ボタンをタップし、「ホーム画面に追加」を選択します。',

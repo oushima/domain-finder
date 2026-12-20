@@ -389,6 +389,26 @@ export const nl: Messages = {
       'Klik op het installatie-icoon in de adresbalk, of kies ⋮ → Casten, opslaan en delen → Pagina installeren als app.',
       'Om een oude snelkoppeling te verversen, verwijder je die via chrome://apps en installeer je opnieuw.',
     ],
+    braveTitle: 'Brave',
+    braveSteps: [
+      'Klik op het installatie-icoon in de adresbalk, of kies ☰ → Opslaan en delen → Solaris installeren.',
+      'Om een oude snelkoppeling te verversen, open brave://apps, verwijder het oude item en installeer opnieuw.',
+    ],
+    operaVivaldiTitle: 'Vivaldi & Opera',
+    operaVivaldiSteps: [
+      'Klik op het installatie-icoon in de adresbalk (in Vivaldi kun je ook rechtsklikken op het tabblad → Solaris installeren).',
+      'Om een oud icoon te verversen, verwijder je de app via vivaldi://apps of opera://apps en installeer je opnieuw.',
+    ],
+    firefoxTitle: 'Firefox',
+    firefoxSteps: [
+      'Op Android: tik op ⋮ → Installeren (of Toevoegen aan startscherm).',
+      'Op desktop ondersteunt Firefox standaard geen losse Dock-apps op macOS/Windows; sla Solaris op als bladwijzer of gebruik Edge, Chrome, Brave of Safari.',
+    ],
+    androidTitle: 'Android (Chrome / Edge / Samsung Internet)',
+    androidSteps: [
+      'Tik op het browsermenu (⋮ of ☰) → App installeren of Toevoegen aan startscherm.',
+      'De app-code werkt zichzelf bij. Als een icoon verandert, verwijder dan de oude snelkoppeling en voeg hem opnieuw toe.',
+    ],
     iosTitle: 'iPhone & iPad (Safari)',
     iosSteps: [
       'Tik onderin Safari op de deelknop en kies Zet op beginscherm.',

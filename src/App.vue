@@ -1346,23 +1346,24 @@ onBeforeUnmount(() => {
       :class="scrolled ? 'liquid-glass-header' : 'bg-transparent border-b border-transparent'"
     >
       <div
-        class="max-w-[960px] mx-auto h-13 sm:h-15 pl-[max(14px,var(--safe-left))] pr-[max(14px,var(--safe-right))] sm:px-6 flex items-center justify-between gap-2"
+        class="max-w-[1160px] mx-auto h-13 sm:h-15 pl-[max(12px,var(--safe-left))] pr-[max(12px,var(--safe-right))] sm:px-6 flex items-center justify-between gap-3 md:gap-6 max-[359px]:gap-1.5"
       >
         <!-- Brand Mark & Wordmark (never squished on narrow mobile viewports) -->
         <button
           type="button"
-          class="flex items-center gap-2 sm:gap-2.5 shrink-0 cursor-pointer group"
+          class="flex items-center gap-1.5 sm:gap-2.5 shrink-0 cursor-pointer group"
           @click="clearSearch"
         >
-          <BrandMark class="w-8 h-8 sm:w-9 sm:h-9" />
-          <div class="flex items-baseline gap-2">
+          <BrandMark class="w-7 h-7 sm:w-9 sm:h-9 max-[359px]:w-6.5 max-[359px]:h-6.5" />
+          <div class="flex items-baseline gap-2.5">
             <span
-              class="text-[19px] sm:text-[22px] font-extrabold tracking-tight text-[var(--ink-primary)]"
+              class="text-[17px] sm:text-[22px] font-extrabold tracking-tight text-[var(--ink-primary)] max-[359px]:text-[16px]"
             >
               {{ t.app.name }}
             </span>
             <span
-              class="hidden lg:inline text-sm font-medium text-[var(--ink-muted)] whitespace-nowrap"
+              class="text-sm font-medium text-[var(--ink-muted)] whitespace-nowrap"
+              :class="installPrompt ? 'hidden xl:inline' : 'hidden lg:inline'"
             >
               {{ t.app.tagline }}
             </span>
@@ -1370,15 +1371,15 @@ onBeforeUnmount(() => {
         </button>
 
         <!-- Right Controls: Currency, Language, Theme, Shortlist -->
-        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div class="flex items-center gap-1.5 md:gap-2 shrink-0 max-[359px]:gap-1">
           <!-- Native PWA Install button (shown only when browser offers installability) -->
           <button
             v-if="installPrompt"
             type="button"
-            class="hidden md:inline-flex h-9.5 px-3 rounded-full border border-[var(--accent-solar)]/40 bg-[var(--accent-solar)]/10 hover:bg-[var(--accent-solar)]/16 text-[13px] font-semibold text-[var(--accent-solar)] items-center gap-1.5 transition-colors cursor-pointer"
+            class="hidden lg:inline-flex h-9.5 px-3 rounded-full border border-[var(--accent-solar)]/40 bg-[var(--accent-solar)]/10 hover:bg-[var(--accent-solar)]/16 text-[13px] font-semibold text-[var(--accent-solar)] items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
             @click="triggerPwaInstall"
           >
-            <Download class="w-3.5 h-3.5" />
+            <Download class="w-3.5 h-3.5 shrink-0" />
             <span>{{ t.extras.installApp }}</span>
           </button>
 
@@ -1388,6 +1389,7 @@ onBeforeUnmount(() => {
             :label="t.currency.label"
             align="right"
             compact
+            hide-chevron-on-mobile
             searchable
             :search-placeholder="t.currency.searchPlaceholder"
             @update:model-value="(val) => setCurrency(val as CurrencyMode)"
@@ -1403,6 +1405,7 @@ onBeforeUnmount(() => {
             :label="t.language.label"
             align="right"
             compact
+            hide-chevron-on-mobile
             @update:model-value="(val) => setLocale(val as Locale)"
           >
             <template #icon>
@@ -1431,19 +1434,24 @@ onBeforeUnmount(() => {
 
           <button
             type="button"
-            class="relative h-9.5 px-2.5 sm:px-3.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[13px] font-semibold text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            class="relative h-9 md:h-9.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[13px] font-semibold text-[var(--ink-primary)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap max-[359px]:h-8.5"
+            :class="
+              shortlist.length > 0
+                ? 'px-2.5 md:px-3 max-[359px]:px-2'
+                : 'w-9 md:w-auto md:px-3 max-[359px]:w-8.5'
+            "
             :aria-label="t.shortlist.title"
             @click="shortlistOpen = true"
           >
             <Heart
-              class="w-3.5 h-3.5 transition-colors"
+              class="w-4 h-4 md:w-3.5 md:h-3.5 transition-colors shrink-0"
               :class="
                 shortlist.length > 0
                   ? 'fill-[#EF4444] text-[#EF4444]'
                   : 'text-[var(--ink-secondary)]'
               "
             />
-            <span class="hidden sm:inline">{{ t.shortlist.title }}</span>
+            <span class="hidden md:inline">{{ t.shortlist.title }}</span>
             <span
               v-if="shortlist.length > 0"
               class="font-mono text-[11px] font-semibold tabular-nums text-[#EF4444]"
@@ -1811,7 +1819,7 @@ onBeforeUnmount(() => {
               <button
                 v-if="filteredResults.length > 0"
                 type="button"
-                class="h-9.5 px-3.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[13px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                class="h-9 md:h-9.5 px-3 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[13px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                 @click="exportResultsCsv"
               >
                 <Download class="w-3.5 h-3.5 text-[var(--ink-muted)]" />
@@ -1820,7 +1828,7 @@ onBeforeUnmount(() => {
 
               <button
                 type="button"
-                class="h-9.5 px-3.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[13px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                class="h-9 md:h-9.5 px-3 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[13px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                 @click="copyShareSearchLink"
               >
                 <Check v-if="shareCopied" class="w-3.5 h-3.5 text-[var(--status-avail-ink)]" />

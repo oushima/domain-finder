@@ -23,6 +23,7 @@ const props = withDefaults(
     align?: 'left' | 'right'
     compact?: boolean
     hideLabelOnMobile?: boolean
+    hideChevronOnMobile?: boolean
     fullWidthMobile?: boolean
     searchable?: boolean
     searchPlaceholder?: string
@@ -31,6 +32,7 @@ const props = withDefaults(
     align: 'left',
     compact: false,
     hideLabelOnMobile: false,
+    hideChevronOnMobile: false,
     fullWidthMobile: false,
     searchable: false,
     searchPlaceholder: 'Search',
@@ -187,11 +189,13 @@ watch(
     <button
       ref="triggerRef"
       type="button"
-      class="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer select-none box-border"
+      class="inline-flex items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer select-none box-border shrink-0"
       :class="[
         compact
-          ? 'h-9.5 px-2.5 sm:px-3.5 text-[13px] font-medium'
-          : 'h-[42px] px-3.5 sm:px-4 text-sm font-medium',
+          ? hideLabelOnMobile
+            ? 'h-9 w-9 md:h-9.5 md:w-auto md:px-3 md:gap-1.5 text-[13px] font-medium max-[359px]:h-8.5 max-[359px]:w-8.5'
+            : 'h-9 px-2.5 md:h-9.5 md:px-3 gap-1.5 text-[13px] font-medium max-[359px]:h-8.5 max-[359px]:px-1.5 max-[359px]:gap-1'
+          : 'h-[42px] px-3.5 sm:px-4 gap-1.5 sm:gap-2 text-sm font-medium',
         fullWidthMobile ? 'w-full sm:w-auto justify-between sm:justify-center' : '',
       ]"
       :aria-expanded="open"
@@ -202,15 +206,18 @@ watch(
       @pointerup="pressSpring(triggerRef, false)"
       @pointerleave="pressSpring(triggerRef, false)"
     >
-      <span class="inline-flex items-center gap-1.5 sm:gap-2 min-w-0">
+      <span class="inline-flex items-center gap-1.5 min-w-0 max-[359px]:gap-1">
         <FlagIcon v-if="currentOption?.flag" :code="currentOption.flag" />
         <slot v-else name="icon" />
-        <span v-if="currentOption?.mobileLabel" class="sm:hidden font-mono text-xs font-semibold">
+        <span
+          v-if="currentOption?.mobileLabel"
+          class="md:hidden font-mono text-xs font-semibold leading-none max-[359px]:text-[11px]"
+        >
           {{ currentOption.mobileLabel }}
         </span>
         <span
-          class="truncate max-w-[150px]"
-          :class="hideLabelOnMobile || currentOption?.mobileLabel ? 'hidden sm:inline' : ''"
+          class="truncate max-w-[160px]"
+          :class="hideLabelOnMobile || currentOption?.mobileLabel ? 'hidden md:inline' : ''"
         >
           {{ currentOption?.label ?? label }}
         </span>
@@ -219,7 +226,7 @@ watch(
         class="w-3.5 h-3.5 text-[var(--ink-muted)] transition-transform duration-200 shrink-0"
         :class="[
           open ? 'rotate-180 text-[var(--accent-solar)]' : '',
-          hideLabelOnMobile ? 'hidden sm:inline' : '',
+          hideLabelOnMobile || hideChevronOnMobile ? 'hidden md:inline' : '',
         ]"
       />
     </button>
