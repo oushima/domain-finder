@@ -2,7 +2,7 @@ import type { Messages } from './types'
 
 export const enUS: Messages = {
   app: {
-    name: 'Solis',
+    name: 'Solaris',
     tagline: 'Domain Finder',
     badge: '01/10 · HALFTONE · LIVE RDAP',
     heroEyebrow: '01/10 · AT-COST CLARITY · LIVE VERIFICATION',
@@ -12,7 +12,7 @@ export const enUS: Messages = {
     footerSpecimen: 'HALFTONE SUN · AT-COST WHOLESALE ESTIMATES · ZERO MARKUP',
     engineGo: 'Go Engine · RDAP + WHOIS + DNS',
     engineEdge: 'Edge Direct · RDAP + Cloudflare DoH',
-    updateReady: 'A fresh version of Solis is ready.',
+    updateReady: 'A fresh version of Solaris is ready.',
     updateAction: 'Refresh',
   },
   search: {
@@ -256,7 +256,7 @@ export const enUS: Messages = {
     shareCopied: 'Link copied',
     installApp: 'Install app',
     shortcutsTitle: 'Keyboard shortcuts',
-    shortcutsSubtitle: 'Navigate Solis rapidly without touching the mouse.',
+    shortcutsSubtitle: 'Navigate Solaris rapidly without touching the mouse.',
     shortcutSearch: 'Focus search bar',
     shortcutPattern: 'Open Pattern & letter rules',
     shortcutExtensions: 'Open Domain extensions',

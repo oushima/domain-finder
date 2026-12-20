@@ -2,7 +2,7 @@ import type { Messages } from './types'
 
 export const ja: Messages = {
   app: {
-    name: 'Solis',
+    name: 'Solaris',
     tagline: 'ドメイン検索',
     badge: '01/10 · HALFTONE · リアルタイムRDAP',
     heroEyebrow: '01/10 · 原価水準の透明価格 · リアルタイム照会',
@@ -12,7 +12,7 @@ export const ja: Messages = {
     footerSpecimen: 'HALFTONE SUN · 原価ベースの参考価格 · マージンゼロ',
     engineGo: 'Goエンジン · RDAP + WHOIS + DNS',
     engineEdge: 'Edgeダイレクト · RDAP + Cloudflare DoH',
-    updateReady: 'Solisの新しいバージョンが利用できます。',
+    updateReady: 'Solarisの新しいバージョンが利用できます。',
     updateAction: '更新する',
   },
   search: {

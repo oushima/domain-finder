@@ -2,7 +2,7 @@ import type { Messages } from './types'
 
 export const nl: Messages = {
   app: {
-    name: 'Solis',
+    name: 'Solaris',
     tagline: 'Domeinzoeker',
     badge: '01/10 · HALFTONE · LIVE RDAP',
     heroEyebrow: '01/10 · INKOOPPRIJZEN · LIVE CHECK',
@@ -12,7 +12,7 @@ export const nl: Messages = {
     footerSpecimen: 'HALFTONE SUN · TRANSPARANTE INKOOPSCHATTING · ZONDER OPSLAG',
     engineGo: 'Go Engine · RDAP + WHOIS + DNS',
     engineEdge: 'Edge Direct · RDAP + Cloudflare DoH',
-    updateReady: 'Er staat een nieuwe versie van Solis klaar.',
+    updateReady: 'Er staat een nieuwe versie van Solaris klaar.',
     updateAction: 'Vernieuwen',
   },
   search: {
@@ -259,7 +259,7 @@ export const nl: Messages = {
     shareCopied: 'Link gekopieerd',
     installApp: 'App installeren',
     shortcutsTitle: 'Sneltoetsen',
-    shortcutsSubtitle: 'Navigeer razendsnel door Solis met je toetsenbord.',
+    shortcutsSubtitle: 'Navigeer razendsnel door Solaris met je toetsenbord.',
     shortcutSearch: 'Focus op zoekbalk',
     shortcutPattern: 'Open Patroon & letters',
     shortcutExtensions: 'Open Domeinextensies',
