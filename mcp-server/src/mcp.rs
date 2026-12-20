@@ -1,13 +1,17 @@
 use std::collections::HashSet;
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use futures::future::join_all;
+use futures::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::currency::CurrencyConverter;
-use crate::definitions::{DefinitionCache, WordDefinition, lookup_word_definition};
+use crate::definitions::{
+    DefinitionCache, WordDefinition, is_inflection_definition, lookup_word_definition,
+};
 use crate::dictionaries::DictionaryStore;
 use crate::error::{Result, SolarisError};
 use crate::handles::check_handles;
@@ -389,13 +393,21 @@ impl SolarisServer {
             include_taken: bool,
             include_definitions: bool,
             sort_by: Option<String>,
-            /// Internal scan pool depth (5-300, or up to 10,000 with `sweep_all: true`).
+            /// Internal scan pool depth (5-300, or up to 25,000 with `sweep_all: true`).
             limit: Option<usize>,
-            /// Sweep 100% of matching dictionary candidates (up to 10,000) via 2-phase `DoH` + RDAP.
+            /// Sweep 100% of matching dictionary candidates (up to 25,000) via 3-stage `DoH` + RDAP.
             sweep_all: bool,
-            /// Optional candidate cursor offset for paging past 10,000 candidates.
+            /// Confirm 100% of dual-NXDOMAIN survivors via paced RDAP locally (zero extra tokens).
+            rdap_confirm_all: bool,
+            /// Keep only standalone defined dictionary headwords (filters out grammatical inflections locally).
+            headwords_only: bool,
+            /// Write 100% of matching results directly to a local `.json`, `.tsv`, or `.csv` file (zero-token full dump).
+            export_path: Option<String>,
+            /// Include a compact comma-separated string of all available domains in the response.
+            compact_list: bool,
+            /// Optional candidate cursor offset for paging past 25,000 candidates.
             offset: usize,
-            /// Max result rows returned in the MCP response (1-50, default 20) to guarantee tight token usage.
+            /// Max result rows returned inline in the MCP response (1-50, default 20) to guarantee tight token usage.
             max_results: Option<usize>,
             currency: Option<String>,
         }
@@ -423,13 +435,13 @@ impl SolarisServer {
             .iter()
             .any(|t| matches!(t.as_str(), "com" | "net" | "org" | "co"));
         let default_scan = if input.sweep_all {
-            10_000
+            25_000
         } else if tlds.len() == 1 && prefer_com {
             160
         } else {
             100
         };
-        let max_scan_cap = if input.sweep_all { 10_000 } else { 300 };
+        let max_scan_cap = if input.sweep_all { 25_000 } else { 300 };
         let scan_limit = input.limit.unwrap_or(default_scan).clamp(5, max_scan_cap);
         let max_results = input
             .max_results
@@ -567,10 +579,14 @@ impl SolarisServer {
             .iter()
             .map(|j| (j.stem.clone(), j.tld.clone()))
             .collect();
+        let confirm_all = input.rdap_confirm_all || input.export_path.is_some();
         let outcomes = if input.sweep_all || pairs.len() > 120 {
-            self.scanner
-                .check_batch_sweep(pairs, (max_results * 2).max(40))
-                .await
+            let cap = if confirm_all {
+                0
+            } else {
+                (max_results * 2).max(40)
+            };
+            self.scanner.check_batch_sweep(pairs, cap).await
         } else {
             self.scanner.check_batch(pairs, 10).await
         };
@@ -629,44 +645,86 @@ impl SolarisServer {
         // Token-efficient projection: by default return exact matches + available hits;
         // only include taken rows when explicitly requested (`availability: "taken"` or `include_taken: true`).
         let avail_filter = input.availability.as_deref().unwrap_or("all");
-        let projected: Vec<RankedRowInternal> = combined
+        let all_matching: Vec<RankedRowInternal> = combined
             .into_iter()
             .filter(|r| match avail_filter {
                 "available" => r.status == AvailabilityStatus::Available,
                 "taken" => r.status == AvailabilityStatus::Taken,
                 _ => input.include_taken || r.status == AvailabilityStatus::Available || r.is_exact,
             })
-            .take(max_results)
             .collect();
 
-        // Optionally fetch concise 1-line dictionary definitions in parallel for projected rows
-        let defs: Vec<Option<String>> = if input.include_definitions && !projected.is_empty() {
-            let futs = projected.iter().map(|row| {
-                let mut pref = Vec::new();
-                if let Some(l) = &row.language {
-                    pref.push(l.clone());
-                }
-                for l in &input.languages {
-                    if !pref.contains(l) {
-                        pref.push(l.clone());
-                    }
-                }
-                let client = self.client.clone();
-                let cache = self.def_cache.clone();
-                let stem = row.stem.clone();
-                async move {
-                    lookup_word_definition(&client, &cache, &stem, &pref)
-                        .await
-                        .and_then(|d| summarize_def(&d))
-                }
-            });
-            join_all(futs).await
+        let rdap_confirmed_avail = all_matching
+            .iter()
+            .filter(|r| r.status == AvailabilityStatus::Available && r.source == "rdap")
+            .count();
+
+        let all_avail_compact: Option<String> = if input.compact_list {
+            let list: Vec<&str> = all_matching
+                .iter()
+                .filter(|r| r.status == AvailabilityStatus::Available)
+                .map(|r| r.domain.as_str())
+                .collect();
+            Some(list.join(","))
         } else {
-            vec![None; projected.len()]
+            None
         };
 
-        let mut results = Vec::with_capacity(projected.len());
-        for (row, def) in projected.into_iter().zip(defs) {
+        // Determine which rows need local definition lookup:
+        // - If `headwords_only` or `export_path` is set with `include_definitions`, enrich ALL matching
+        //   rows locally in Rust with bounded concurrency (12) — zero LLM tokens spent during enrichment!
+        // - Otherwise only enrich the top `max_results` rows returned inline.
+        let enrich_all = input.headwords_only || input.export_path.is_some();
+        let need_defs = input.include_definitions || input.headwords_only;
+        let working_rows: Vec<RankedRowInternal> = if enrich_all {
+            all_matching
+        } else {
+            all_matching.into_iter().take(max_results).collect()
+        };
+
+        let defs: Vec<Option<String>> = if need_defs && !working_rows.is_empty() {
+            let langs_shared = input.languages.clone();
+            let mut indexed: Vec<(usize, Option<String>)> =
+                stream::iter(working_rows.iter().enumerate())
+                    .map(|(idx, row)| {
+                        let mut pref = Vec::new();
+                        if let Some(l) = &row.language {
+                            pref.push(l.clone());
+                        }
+                        for l in &langs_shared {
+                            if !pref.contains(l) {
+                                pref.push(l.clone());
+                            }
+                        }
+                        let client = self.client.clone();
+                        let cache = self.def_cache.clone();
+                        let stem = row.stem.clone();
+                        async move {
+                            let d = lookup_word_definition(&client, &cache, &stem, &pref)
+                                .await
+                                .and_then(|w| summarize_def(&w));
+                            (idx, d)
+                        }
+                    })
+                    .buffer_unordered(12)
+                    .collect()
+                    .await;
+            indexed.sort_by_key(|(idx, _)| *idx);
+            indexed.into_iter().map(|(_, d)| d).collect()
+        } else {
+            vec![None; working_rows.len()]
+        };
+
+        let mut full_rows: Vec<CompactDomainRow> = Vec::with_capacity(working_rows.len());
+        for (row, def) in working_rows.into_iter().zip(defs) {
+            if input.headwords_only {
+                let Some(ref d) = def else {
+                    continue;
+                };
+                if is_inflection_definition(d) {
+                    continue;
+                }
+            }
             let price = if row.status == AvailabilityStatus::Taken {
                 None
             } else {
@@ -677,7 +735,7 @@ impl SolarisServer {
                         .formatted,
                 )
             };
-            results.push(CompactDomainRow {
+            full_rows.push(CompactDomainRow {
                 domain: row.domain,
                 status: row.status,
                 score: row.score,
@@ -695,14 +753,103 @@ impl SolarisServer {
             });
         }
 
-        Ok(json!({
-            "checked": total_checked,
-            "available": total_available,
-            "taken": total_taken,
-            "returned": results.len(),
-            "exhausted": exhausted,
-            "results": results
-        }))
+        let mut exported_count: Option<usize> = None;
+        let mut exported_file: Option<String> = None;
+        if let Some(ref raw_path) = input.export_path
+            && !raw_path.trim().is_empty()
+        {
+            let path = PathBuf::from(raw_path.trim());
+            if let Some(parent) = path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                let _ = tokio::fs::create_dir_all(parent).await;
+            }
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("json")
+                .to_ascii_lowercase();
+            let payload = match ext.as_str() {
+                "tsv" => {
+                    let mut out = String::from("domain\tstatus\tsource\tscore\tprice\tlang\tdef\n");
+                    for r in &full_rows {
+                        let clean_def = r
+                            .def
+                            .as_deref()
+                            .unwrap_or("")
+                            .replace(['\t', '\n', '\r'], " ");
+                        let _ = writeln!(
+                            out,
+                            "{}\t{:?}\t{}\t{}\t{}\t{}\t{}",
+                            r.domain,
+                            r.status,
+                            r.source,
+                            r.score,
+                            r.price.as_deref().unwrap_or(""),
+                            r.lang.as_deref().unwrap_or(""),
+                            clean_def
+                        );
+                    }
+                    out
+                }
+                "csv" => {
+                    let mut out = String::from("domain,status,source,score,price,lang,def\n");
+                    for r in &full_rows {
+                        let clean_def = r
+                            .def
+                            .as_deref()
+                            .unwrap_or("")
+                            .replace('"', "\"\"")
+                            .replace(['\n', '\r'], " ");
+                        let _ = writeln!(
+                            out,
+                            "{},{:?},{},{},{},{},\"{}\"",
+                            r.domain,
+                            r.status,
+                            r.source,
+                            r.score,
+                            r.price.as_deref().unwrap_or(""),
+                            r.lang.as_deref().unwrap_or(""),
+                            clean_def
+                        );
+                    }
+                    out
+                }
+                _ => serde_json::to_string_pretty(&full_rows).unwrap_or_else(|_| "[]".to_string()),
+            };
+            tokio::fs::write(&path, payload).await?;
+            exported_count = Some(full_rows.len());
+            exported_file = Some(path.display().to_string());
+        }
+
+        let headwords_total = if input.headwords_only {
+            Some(full_rows.len())
+        } else {
+            None
+        };
+        let results: Vec<CompactDomainRow> = full_rows.into_iter().take(max_results).collect();
+
+        let mut resp = serde_json::Map::new();
+        resp.insert("checked".to_string(), json!(total_checked));
+        resp.insert("available".to_string(), json!(total_available));
+        resp.insert("rdap_confirmed".to_string(), json!(rdap_confirmed_avail));
+        resp.insert("taken".to_string(), json!(total_taken));
+        if let Some(hw) = headwords_total {
+            resp.insert("headwords".to_string(), json!(hw));
+        }
+        resp.insert("returned".to_string(), json!(results.len()));
+        resp.insert("exhausted".to_string(), json!(exhausted));
+        if let Some(exp_n) = exported_count {
+            resp.insert("exported".to_string(), json!(exp_n));
+        }
+        if let Some(exp_p) = exported_file {
+            resp.insert("export_path".to_string(), json!(exp_p));
+        }
+        if let Some(list) = all_avail_compact {
+            resp.insert("all_available".to_string(), json!(list));
+        }
+        resp.insert("results".to_string(), json!(results));
+        Ok(Value::Object(resp))
     }
 
     async fn tool_find_similar_words(&self, args: Value) -> Result<Value> {
@@ -1353,10 +1500,14 @@ pub fn tool_definitions() -> Vec<Value> {
                     "include_taken": { "type": "boolean" },
                     "include_definitions": { "type": "boolean" },
                     "sort_by": { "type": "string", "enum": ["best", "shortest", "price"] },
-                    "limit": { "type": "integer", "description": "Internal scan depth (5-300, or up to 10000 with sweep_all)." },
-                    "sweep_all": { "type": "boolean", "description": "Sweep 100% of matching dictionary candidates via 2-phase DoH + RDAP." },
+                    "limit": { "type": "integer", "description": "Internal scan depth (5-300, or up to 25000 with sweep_all)." },
+                    "sweep_all": { "type": "boolean", "description": "Sweep 100% of matching dictionary candidates via 3-stage DoH + RDAP." },
+                    "rdap_confirm_all": { "type": "boolean", "description": "Confirm 100% of dual-NXDOMAIN survivors via paced RDAP locally (zero extra tokens)." },
+                    "headwords_only": { "type": "boolean", "description": "Enrich and filter locally to keep only standalone defined dictionary headwords (skips inflections)." },
+                    "export_path": { "type": "string", "description": "Write 100% of matching results directly to a local .json, .tsv, or .csv file while returning only a tiny summary." },
+                    "compact_list": { "type": "boolean", "description": "Return a bare comma-separated all_available string of every open domain found." },
                     "offset": { "type": "integer", "description": "Optional cursor offset into candidate pool." },
-                    "max_results": { "type": "integer", "description": "Max returned rows (1-50, default 20)." },
+                    "max_results": { "type": "integer", "description": "Max returned inline rows (1-50, default 20)." },
                     "currency": { "type": "string" }
                 }
             }

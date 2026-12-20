@@ -285,6 +285,7 @@ export interface Messages {
   extras: {
     shareLink: string
     shareCopied: string
+    exportCsv: string
     installApp: string
     shortcutsTitle: string
     shortcutsSubtitle: string

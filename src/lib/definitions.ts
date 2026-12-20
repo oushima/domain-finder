@@ -62,6 +62,46 @@ export function stripHtml(html: string): string {
     .trim()
 }
 
+const INFLECTION_MARKERS = [
+  'inflection of ',
+  'genitive singular of ',
+  'genitive plural of ',
+  'dative singular of ',
+  'dative plural of ',
+  'dative / ablative ',
+  'dative / locative ',
+  'ablative singular of ',
+  'ablative plural of ',
+  'accusative singular of ',
+  'accusative plural of ',
+  'accusative supine of ',
+  'vocative singular of ',
+  'vocative plural of ',
+  'nominative plural of ',
+  'first-person singular ',
+  'second-person singular ',
+  'third-person singular ',
+  'first-person plural ',
+  'second-person plural ',
+  'third-person plural ',
+  'plural of ',
+  'plural preterite ',
+  'singular past ',
+  'present active infinitive of ',
+  'future active infinitive of ',
+  'perfect passive participle of ',
+  'present active participle of ',
+  'present subjunctive of ',
+  'conditional of ',
+  'gerund of ',
+  'supine of ',
+]
+
+export function isInflectionDefinition(text: string): boolean {
+  const lower = text.toLowerCase()
+  return INFLECTION_MARKERS.some((marker) => lower.includes(marker))
+}
+
 interface FreeDictEntry {
   word?: string
   phonetic?: string

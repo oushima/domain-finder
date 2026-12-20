@@ -295,6 +295,7 @@ export const nl: Messages = {
   extras: {
     shareLink: 'Deel zoekopdracht',
     shareCopied: 'Link gekopieerd',
+    exportCsv: 'Exporteer CSV',
     installApp: 'App installeren',
     shortcutsTitle: 'Sneltoetsen',
     shortcutsSubtitle: 'Bedien Solaris direct vanaf je toetsenbord.',

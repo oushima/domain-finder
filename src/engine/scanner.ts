@@ -792,9 +792,9 @@ async function runEdgeWorkerBatch(
       await Promise.all(Array.from({ length: dohWorkers }, () => dohWorker()))
 
       // Stage 2: Cross-verify survivors with an independent second DoH provider; only dual-NXDOMAIN
-      // domains advance to Stage 3 paced RDAP confirmation.
+      // domains advance to Stage 3 paced RDAP confirmation (confirming 100% of survivors).
       const rdapCandidates: ScanJob[] = []
-      const rdapCap = fastSweep ? 40 : survivors.length
+      const rdapCap = survivors.length
       let p2Cursor = 0
       const p2Workers = Math.min(16, survivors.length)
       const p2Worker = async () => {
@@ -1111,14 +1111,14 @@ export async function runDomainScan(
   }
 
   // Full continuous sweep: when sweepAll is enabled, exhaust 100% of matching dictionary candidates
-  // in fast 2-phase DoH + paced RDAP chunks (up to 10,000 stems) until exhausted or aborted.
+  // in fast 3-stage DoH + paced RDAP chunks (up to 25,000 stems) until exhausted or aborted.
   const isSweepAll = Boolean(params.sweepAll)
   const isBulkExactList = params.query.includes(',') || params.query.includes('\n')
   const targetAvailable = preferComAvailable ? 8 : 5
 
   if (isSweepAll) {
     let totalSwept = wave0Jobs.length
-    for (let w = 1; totalSwept < 10_000 && !signal.aborted; w++) {
+    for (let w = 1; totalSwept < 25_000 && !signal.aborted; w++) {
       const nextJobs = buildWaveJobs(startWave + w, 240)
       if (nextJobs.length === 0) break
       totalSwept += nextJobs.length

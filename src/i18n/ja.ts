@@ -287,6 +287,7 @@ export const ja: Messages = {
   extras: {
     shareLink: '検索条件を共有',
     shareCopied: 'URLをコピーしました',
+    exportCsv: 'CSV出力',
     installApp: 'アプリをインストール',
     shortcutsTitle: 'キーボードショートカット',
     shortcutsSubtitle: 'キーボードからSolarisを操作できます。',

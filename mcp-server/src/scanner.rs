@@ -203,7 +203,7 @@ impl DomainScanner {
 
     fn put_cache(&self, outcome: &CheckOutcome) {
         if let Ok(mut guard) = self.cache.write() {
-            if guard.len() > 2000 {
+            if guard.len() > 25_000 {
                 let now = Instant::now();
                 guard.retain(|_, v| now < v.expires_at);
             }
@@ -936,9 +936,14 @@ impl DomainScanner {
             }
         }
 
-        // Keep original order so top-scored/curated candidates are RDAP-confirmed first
+        // Keep original order so top-scored/curated candidates are RDAP-confirmed first.
+        // Passing `rdap_confirm_cap == 0` confirms 100% of dual-NXDOMAIN survivors via paced RDAP.
         open_survivors.sort_by_key(|(idx, _, _)| *idx);
-        let confirm_n = rdap_confirm_cap.clamp(20, 200).min(open_survivors.len());
+        let confirm_n = if rdap_confirm_cap == 0 {
+            open_survivors.len()
+        } else {
+            rdap_confirm_cap.clamp(20, 2500).min(open_survivors.len())
+        };
         let to_rdap: Vec<(usize, String, String)> = open_survivors.drain(..confirm_n).collect();
 
         // Remaining dual-DoH-verified open survivors marked available (dns) without hammering RDAP

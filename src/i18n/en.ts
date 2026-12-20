@@ -293,6 +293,7 @@ export const enUS: Messages = {
   extras: {
     shareLink: 'Share search',
     shareCopied: 'Link copied',
+    exportCsv: 'Export CSV',
     installApp: 'Install app',
     shortcutsTitle: 'Keyboard shortcuts',
     shortcutsSubtitle: 'Move around Solaris from your keyboard.',

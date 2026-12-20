@@ -19,7 +19,7 @@ import { enUS } from '../src/i18n/en'
 import { ja } from '../src/i18n/ja'
 import { nl } from '../src/i18n/nl'
 import { convertFromUsd, formatPrice } from '../src/lib/currency'
-import { stripHtml } from '../src/lib/definitions'
+import { isInflectionDefinition, stripHtml } from '../src/lib/definitions'
 import { WORLD_LANGUAGES } from '../src/lib/languages'
 import { buildShareUrl, parseShareUrl } from '../src/lib/shareUrl'
 import {
@@ -381,5 +381,13 @@ describe('Native localization parity & PWA version hash', () => {
         'to place; to put <style data-mw-deduplicate="TemplateStyles:r1">.mw-parser-output .tag{font-style:italic}</style> to <b>lay</b><script>alert(1)</script>',
       ),
     ).toBe('to place; to put to lay')
+
+    // Verify inflection vs standalone headword detection parity with solaris-mcp
+    expect(
+      isInflectionDefinition('(Verb) first-person singular perfect active indicative of abdō'),
+    ).toBe(true)
+    expect(isInflectionDefinition('(Noun) genitive singular of arx')).toBe(true)
+    expect(isInflectionDefinition('(Noun) A Gaulish javelin')).toBe(false)
+    expect(isInflectionDefinition('(Noun) a mediator , arbiter , umpire')).toBe(false)
   })
 })

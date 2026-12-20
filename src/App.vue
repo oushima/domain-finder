@@ -971,6 +971,27 @@ async function copyShareSearchLink(): Promise<void> {
   }
 }
 
+function exportResultsCsv(): void {
+  const rows = filteredResults.value
+  if (rows.length === 0) return
+  const header = 'domain,status,source,score,wholesale_usd'
+  const body = rows.map(
+    (r) =>
+      `${r.domain},${r.status},${r.source ?? ''},${r.score},${Number.isFinite(r.wholesaleUsd) ? r.wholesaleUsd.toFixed(2) : ''}`,
+  )
+  const blob = new Blob([[header, ...body].join('\n') + '\n'], {
+    type: 'text/csv;charset=utf-8',
+  })
+  const href = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = href
+  a.download = `solaris-domains-${rows.length}.csv`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  window.setTimeout(() => URL.revokeObjectURL(href), 1000)
+}
+
 async function triggerPwaInstall(): Promise<void> {
   if (!installPrompt.value) return
   try {
@@ -1580,7 +1601,17 @@ onBeforeUnmount(() => {
               </p>
             </div>
 
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                v-if="filteredResults.length > 0"
+                type="button"
+                class="h-9.5 px-3.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[13px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                @click="exportResultsCsv"
+              >
+                <Download class="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+                <span>{{ t.extras.exportCsv }}</span>
+              </button>
+
               <button
                 type="button"
                 class="h-9.5 px-3.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[13px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"

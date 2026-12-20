@@ -268,10 +268,69 @@ pub async fn lookup_word_definition(
     };
 
     if let Ok(mut guard) = cache.entries.write() {
-        if guard.len() > 512 {
+        if guard.len() > 4000 {
             guard.clear();
         }
         guard.insert(cache_key, result.clone());
     }
     result
+}
+
+/// Returns `true` when a dictionary gloss only describes a grammatical inflection,
+/// declension, or conjugation (rather than a standalone dictionary headword).
+#[must_use]
+pub fn is_inflection_definition(text: &str) -> bool {
+    const MARKERS: &[&str] = &[
+        "inflection of ",
+        "genitive singular of ",
+        "genitive plural of ",
+        "dative singular of ",
+        "dative plural of ",
+        "dative / ablative ",
+        "dative / locative ",
+        "ablative singular of ",
+        "ablative plural of ",
+        "accusative singular of ",
+        "accusative plural of ",
+        "accusative supine of ",
+        "vocative singular of ",
+        "vocative plural of ",
+        "nominative plural of ",
+        "first-person singular ",
+        "second-person singular ",
+        "third-person singular ",
+        "first-person plural ",
+        "second-person plural ",
+        "third-person plural ",
+        "plural of ",
+        "plural preterite ",
+        "singular past ",
+        "present active infinitive of ",
+        "future active infinitive of ",
+        "perfect passive participle of ",
+        "present active participle of ",
+        "present subjunctive of ",
+        "conditional of ",
+        "gerund of ",
+        "supine of ",
+    ];
+    let lower = text.to_ascii_lowercase();
+    MARKERS.iter().any(|m| lower.contains(m))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_inflection_definition;
+
+    #[test]
+    fn detects_inflection_vs_standalone_headword() {
+        assert!(is_inflection_definition(
+            "(Verb) first-person singular perfect active indicative of abdō"
+        ));
+        assert!(is_inflection_definition("(Noun) genitive singular of arx"));
+        assert!(!is_inflection_definition("(Noun) A Gaulish javelin"));
+        assert!(!is_inflection_definition(
+            "(Noun) a mediator , arbiter , umpire"
+        ));
+    }
 }
