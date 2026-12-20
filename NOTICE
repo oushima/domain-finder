@@ -1,4 +1,4 @@
-Solis — Domain Finder
+Solaris — Domain Finder
 Copyright (C) 2026 Dennis Juman
 
 This program is free software: you can redistribute it and/or modify
@@ -9,3 +9,12 @@ This program is distributed in the hope that it will be useful,
 but WITHOUT ANY WARRANTY; without even the implied warranty of
 MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 GNU Affero General Public License in LICENSE for full details.
+
+Third-Party Dictionary & Wordlist Data Attributions:
+- FrequencyWords (OpenSubtitles 2018 frequency lists) by Hermit Dave,
+  licensed under CC-BY-SA-4.0 (https://github.com/hermitdave/FrequencyWords).
+- LibreOffice / wooorm Hunspell dictionaries, licensed under GPL/LGPL/MPL/MIT
+  open-source licenses (https://github.com/LibreOffice/dictionaries,
+  https://github.com/wooorm/dictionaries).
+- Wiktionary lemma lists and live dictionary definitions via Wikimedia REST API,
+  licensed under CC-BY-SA-4.0 (https://en.wiktionary.org).

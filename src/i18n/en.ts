@@ -183,6 +183,10 @@ export const enUS: Messages = {
   },
   inspector: {
     title: 'Domain inspector',
+    definitionSection: 'Dictionary meaning',
+    definitionLoading: 'Looking up definition',
+    definitionNotFound: 'No dictionary entry found. Likely a coined or brandable name.',
+    openWiktionary: 'Wiktionary',
     verificationSection: 'Verification',
     brandScoreSection: 'Score breakdown',
     dnsSection: 'DNS records',

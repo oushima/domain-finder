@@ -177,6 +177,10 @@ export const ja: Messages = {
   },
   inspector: {
     title: 'ドメイン詳細',
+    definitionSection: '辞書の意味',
+    definitionLoading: '意味を取得中',
+    definitionNotFound: '辞書に見つかりませんでした。造語・ブランド名の可能性が高いです。',
+    openWiktionary: 'Wiktionary',
     verificationSection: '照会結果',
     brandScoreSection: 'スコア内訳',
     dnsSection: 'DNSレコード',

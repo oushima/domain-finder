@@ -27,7 +27,8 @@ Domain availability scanner and name finder written in Vue 3, Go, Tailwind CSS, 
 
 - Runs DNS-first availability checks across Cloudflare, Google, and Quad9 DoH, then confirms open names via RDAP (and direct TCP WHOIS when the optional Go backend is running). Per-host pacing and `429` cooldowns prevent rate limiting, and new queries cancel in-flight scans immediately.
 - Scans the full matching candidate pool in one continuous pass so top picks rank across every checked name instead of stopping after a small page.
-- Filters by any TLD set, single words only, word type (all, dictionary words only, or invented names only), style, and multi-select across 72 world languages.
+- Filters by any TLD set, single words only, word type (all, dictionary words only, or invented names only), style, and multi-select across 78 world languages backed by lazy-loaded dictionaries (413,000+ real words cached in IndexedDB).
+- Inspects any domain for live RDAP, DNS (`NS`, `A`, `MX`, `TXT`), matching handles, and dictionary definitions.
 - Supports pattern rules with or without a search term: contains, excludes, starts with, ends with, fixed letter positions from the start or end, min/max length, and `?`/`*`/`C`/`V` masks.
 - Shows estimated wholesale prices in 160+ world currencies with live exchange rates, RDAP/DNS inspection, handle checks, shareable search URLs, IndexedDB persistence, Auto/Light/Dark themes, and English, Dutch, and Japanese UI copy.
 

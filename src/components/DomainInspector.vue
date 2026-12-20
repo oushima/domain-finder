@@ -1,15 +1,22 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { ExternalLink, Heart, RefreshCw, Sparkles } from '@lucide/vue'
+import { BookOpen, ExternalLink, Heart, RefreshCw, Sparkles } from '@lucide/vue'
 import LiquidGlassSheet from './LiquidGlassSheet.vue'
 import { inspectDomainDeep, type DomainResult } from '../engine/scanner'
 import { fmt, t } from '../i18n'
 import { formatPrice } from '../lib/currency'
+import { lookupWordDefinition, type WordDefinition } from '../lib/definitions'
 
-const props = defineProps<{
-  domain: DomainResult | null
-  saved: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    domain: DomainResult | null
+    saved: boolean
+    preferredLanguages?: string[]
+  }>(),
+  {
+    preferredLanguages: () => [],
+  },
+)
 
 const emit = defineEmits<{
   close: []
@@ -19,7 +26,28 @@ const emit = defineEmits<{
 }>()
 
 const deepLoading = ref(false)
+const defLoading = ref(false)
+const wordDef = ref<WordDefinition | null>(null)
 let inspectAbort: AbortController | null = null
+let defAbort: AbortController | null = null
+
+async function runDefinitionLookup(stem: string): Promise<void> {
+  defAbort?.abort()
+  const controller = new AbortController()
+  defAbort = controller
+  wordDef.value = null
+  defLoading.value = true
+  try {
+    const found = await lookupWordDefinition(stem, props.preferredLanguages, controller.signal)
+    if (!controller.signal.aborted) {
+      wordDef.value = found
+    }
+  } catch {
+    if (!controller.signal.aborted) wordDef.value = null
+  } finally {
+    if (defAbort === controller) defLoading.value = false
+  }
+}
 
 async function runDeepCheck(target: DomainResult, forceFresh = false): Promise<void> {
   inspectAbort?.abort()
@@ -44,19 +72,24 @@ watch(
   () => props.domain?.domain,
   (dom) => {
     if (dom && props.domain) {
+      void runDefinitionLookup(props.domain.stem)
       // Automatically enrich with deep RDAP + A/MX/TXT DNS on open if not already enriched
       if (!props.domain.mxRecords && !props.domain.dnsRecords && !props.domain.registrar) {
         void runDeepCheck(props.domain, false)
       }
     } else {
       inspectAbort?.abort()
+      defAbort?.abort()
       deepLoading.value = false
+      defLoading.value = false
+      wordDef.value = null
     }
   },
 )
 
 onBeforeUnmount(() => {
   inspectAbort?.abort()
+  defAbort?.abort()
 })
 
 function formatDate(iso?: string): string {
@@ -124,6 +157,77 @@ function icannUrl(domain: string): string {
     @close="emit('close')"
   >
     <div v-if="domain" class="space-y-4">
+      <!-- Live Dictionary Meaning -->
+      <section
+        class="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2.5"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <BookOpen class="w-3.5 h-3.5 text-[var(--accent-solar)] shrink-0" />
+            <p class="font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
+              {{ t.inspector.definitionSection }}
+            </p>
+          </div>
+          <a
+            :href="`https://en.wiktionary.org/wiki/${encodeURIComponent(domain.stem)}`"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ink-muted)] hover:text-[var(--accent-solar)] transition-colors"
+          >
+            <span>{{ t.inspector.openWiktionary }}</span>
+            <ExternalLink class="w-3 h-3" />
+          </a>
+        </div>
+
+        <div v-if="defLoading" class="flex items-center gap-2 text-xs text-[var(--ink-muted)] py-1">
+          <RefreshCw class="w-3.5 h-3.5 animate-spin text-[var(--accent-solar)]" />
+          <span>{{ t.inspector.definitionLoading }}</span>
+        </div>
+
+        <div v-else-if="wordDef" class="space-y-2">
+          <div class="flex flex-wrap items-baseline gap-2">
+            <span class="text-sm font-bold text-[var(--ink-primary)]">{{ wordDef.word }}</span>
+            <span v-if="wordDef.phonetic" class="font-mono text-xs text-[var(--ink-muted)]">
+              {{ wordDef.phonetic }}
+            </span>
+            <span
+              class="px-2 py-0.5 rounded-full bg-[var(--bg-muted)] font-mono text-[10px] font-semibold text-[var(--accent-solar)]"
+            >
+              {{ wordDef.language }}
+            </span>
+          </div>
+
+          <ol class="space-y-1.5 text-xs text-[var(--ink-secondary)] leading-relaxed">
+            <li v-for="(sense, idx) in wordDef.senses" :key="idx" class="flex items-baseline gap-2">
+              <span
+                v-if="sense.partOfSpeech"
+                class="font-mono text-[10px] uppercase tracking-wider text-[var(--ink-muted)] shrink-0"
+              >
+                {{ sense.partOfSpeech }}
+              </span>
+              <span>{{ sense.definition }}</span>
+            </li>
+          </ol>
+
+          <div
+            v-if="wordDef.synonyms && wordDef.synonyms.length > 0"
+            class="flex flex-wrap items-center gap-1.5 pt-1"
+          >
+            <span
+              v-for="syn in wordDef.synonyms"
+              :key="syn"
+              class="px-2 py-0.5 rounded-full bg-[var(--bg-muted)] text-[11px] text-[var(--ink-secondary)]"
+            >
+              {{ syn }}
+            </span>
+          </div>
+        </div>
+
+        <p v-else class="text-xs text-[var(--ink-muted)] leading-relaxed">
+          {{ t.inspector.definitionNotFound }}
+        </p>
+      </section>
+
       <!-- Live Verification Summary -->
       <section
         class="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-3"

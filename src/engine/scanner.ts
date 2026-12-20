@@ -9,6 +9,7 @@ import {
   type VibeId,
 } from './suggest'
 import { getTldInfo } from './tlds'
+import { loadDictionariesForScan } from '../lib/dictionaries'
 
 export type AvailabilityStatus = 'checking' | 'available' | 'taken' | 'unknown'
 
@@ -766,6 +767,10 @@ export async function runDomainScan(
   // instead of repeating the first lexicon entry every time.
   const emptySeedOffset = !params.query.trim() ? Math.floor(Math.random() * 113) + 1 : 0
 
+  // Lazy-load full dictionaries (4k-10k real words per language, cached in IndexedDB) before generating candidates
+  const extraDictionaries = await loadDictionariesForScan(languages)
+  if (signal.aborted) return
+
   const buildWaveJobs = (waveIdx: number, waveLimit: number): ScanJob[] => {
     const candidates = generateCandidates(params.query, params.vibe, params.rules, waveLimit, {
       tones,
@@ -774,6 +779,7 @@ export async function runDomainScan(
       seedOffset: emptySeedOffset,
       excludeStems: seenStems,
       preferComAvailable,
+      extraDictionaries,
     })
     const jobs: ScanJob[] = []
 

@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   countActiveRules,
@@ -195,6 +197,27 @@ describe('Candidate suggestion & brandability scoring', () => {
     )
     expect(inventedOnly.length).toBeGreaterThan(0)
     expect(inventedOnly.every((c) => !c.isRealWord)).toBe(true)
+
+    // Verify all 78 world languages have populated lazy-loaded dictionary files on disk
+    const dictsDir = join(process.cwd(), 'public', 'dicts')
+    for (const lang of WORLD_LANGUAGES) {
+      const p = join(dictsDir, `${lang.code}.txt`)
+      expect(existsSync(p), `missing dict for ${lang.code}`).toBe(true)
+      const words = readFileSync(p, 'utf8').split('\n').filter(Boolean)
+      expect(words.length, `too few words for ${lang.code}`).toBeGreaterThanOrEqual(900)
+    }
+
+    // Verify full dictionary integration with pattern rules (e.g. Dutch words starting with 'v')
+    const nlDict = readFileSync(join(dictsDir, 'nl.txt'), 'utf8').split('\n').filter(Boolean)
+    const nlMatches = generateCandidates(
+      '',
+      'any',
+      { ...createEmptyRules(), startsWith: 'v', wordOrigin: 'dictionary', realWordsOnly: true },
+      30,
+      { languages: ['nl'], extraDictionaries: new Map([['nl', nlDict]]) },
+    )
+    expect(nlMatches.length).toBe(30)
+    expect(nlMatches.every((c) => c.stem.startsWith('v') && c.isRealWord)).toBe(true)
 
     expect(dnaSimilarity('solis', 'lumen')).toBeGreaterThan(dnaSimilarity('solis', 'xkcd'))
     const dnaCands = generateCandidates(

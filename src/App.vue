@@ -1665,6 +1665,7 @@ onBeforeUnmount(() => {
     <DomainInspector
       :domain="inspectedDomain"
       :saved="inspectedDomain ? savedSet.has(inspectedDomain.domain) : false"
+      :preferred-languages="selectedLanguages"
       @close="inspectedDomain = null"
       @toggle-save="toggleSave"
       @explore-similar="exploreSimilarFromInspector"

@@ -5,3 +5,5 @@ backend/
 public/*.png
 public/*.jpg
 public/*.ico
+public/dicts/*.txt
+public/dicts/index.json

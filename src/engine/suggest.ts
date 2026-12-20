@@ -8,6 +8,7 @@ import {
 } from './patterns'
 import { getTldInfo } from './tlds'
 import { getLanguageProfile, WORLD_LANGUAGES, type LanguageProfile } from '../lib/languages'
+import { getCachedDictionary, isLoadedDictionaryWord } from '../lib/dictionaries'
 
 export type StyleTone = 'solar' | 'minimal' | 'tech' | 'nature' | 'craft' | 'playful'
 
@@ -43,6 +44,7 @@ export interface GenerateOptions {
   seedOffset?: number
   excludeStems?: Set<string>
   preferComAvailable?: boolean
+  extraDictionaries?: Map<string, string[]>
 }
 
 interface LexiconEntry {
@@ -993,17 +995,26 @@ export function generateCandidates(
     }
   }
 
-  // Collect roots from explicitly selected languages (interleaved across all selected languages)
+  // Collect full dictionary words from explicitly selected languages (interleaved across all selected languages)
+  const getFullDict = (code: string, fallback: string[]): string[] =>
+    options.extraDictionaries?.get(code) ?? getCachedDictionary(code) ?? fallback
+
   const selectedLangRoots: string[] = []
   if (activeLanguageCodes.length > 0) {
-    const maxLen = Math.max(...activeLanguageProfiles.map((p) => p.roots.length))
+    const dicts = activeLanguageProfiles.map((p) => getFullDict(p.code, p.roots))
+    const maxLen = Math.max(...dicts.map((d) => d.length))
+    const stride = step > 0 && maxLen > 300 ? (step * 53) % Math.max(1, maxLen - 200) : 0
     for (let i = 0; i < maxLen; i++) {
-      for (const profile of activeLanguageProfiles) {
-        const w = profile.roots[i]
-        if (w) selectedLangRoots.push(sanitizeStem(w))
+      const idx = (i + stride) % maxLen
+      for (const dict of dicts) {
+        const w = dict[idx]
+        if (w) selectedLangRoots.push(w)
       }
     }
   }
+
+  // Also keep full loaded English dictionary ready when Auto language is active
+  const autoFullEnglish = activeLanguageCodes.length === 0 ? getFullDict('en', []) : []
 
   // Collect style lexicon entries matching selected tones (interleaved across all 6 tones when Auto!)
   const toneEntries: LexiconEntry[] = (() => {
@@ -1034,7 +1045,7 @@ export function generateCandidates(
   // ALWAYS surface real available domains instead of 22 taken 4-letter dictionary words!
   const seedPool = [
     ...(primarySeed ? [primarySeed] : []),
-    ...selectedLangRoots,
+    ...selectedLangRoots.slice(0, 180),
     ...toneEntries.map((e) => e.word),
   ]
 
@@ -1054,21 +1065,39 @@ export function generateCandidates(
             ? Math.floor(limit * 0.68)
             : Math.floor(limit * 0.4)
 
-  // 4a. Selected world languages' authentic real roots FIRST
+  // 4a. Selected world languages' FULL real dictionaries FIRST (4,000–10,000 words per language!)
   if (!inventedOnly && selectedLangRoots.length > 0) {
-    const rotated = sortWithDna(selectedLangRoots.map((word) => ({ word })))
-    for (const { word } of rotated) {
-      if (out.length >= realQuota) break
-      const dna = primarySeed ? dnaSimilarity(primarySeed, word) : 0
-      add({
-        stem: word,
-        isSingleWord: true,
-        isRealWord: true,
-        isExact: false,
-        relation: dna >= 72 ? 'dna' : rawTokens.length === 0 ? 'pattern' : 'tone',
-        vibe: resolvedVibe,
-        dnaScore: dna,
-      })
+    if (primarySeed) {
+      // Score matches quickly when a seed word is given (scan up to 2,500 entries for fast DNA ranking)
+      const ranked = selectedLangRoots
+        .slice(0, 2500)
+        .filter((w) => matchesRules(w, rules, true))
+        .map((word) => ({ word, dna: dnaSimilarity(primarySeed, word) }))
+        .sort((a, b) => b.dna - a.dna)
+      for (const { word, dna } of ranked) {
+        if (out.length >= realQuota) break
+        add({
+          stem: word,
+          isSingleWord: true,
+          isRealWord: true,
+          isExact: false,
+          relation: dna >= 72 ? 'dna' : 'tone',
+          vibe: resolvedVibe,
+          dnaScore: dna,
+        })
+      }
+    } else {
+      for (const word of selectedLangRoots) {
+        if (out.length >= realQuota) break
+        add({
+          stem: word,
+          isSingleWord: true,
+          isRealWord: true,
+          isExact: false,
+          relation: 'pattern',
+          vibe: resolvedVibe,
+        })
+      }
     }
   }
 
@@ -1090,26 +1119,44 @@ export function generateCandidates(
     }
   }
 
-  // 4c. Pull deeper authentic real words across world languages when single-word / dictionary hunting
-  if (
-    !inventedOnly &&
-    (dictionaryOnly || (rules.singleWordOnly && activeLanguageCodes.length === 0)) &&
-    out.length < realQuota
-  ) {
-    const allReal = rotateArray(
-      WORLD_LANGUAGES.flatMap((lang) => lang.roots.map((r) => sanitizeStem(r)).filter(Boolean)),
-      step * 17,
-    )
-    for (const word of allReal) {
-      if (out.length >= (dictionaryOnly ? limit : realQuota)) break
-      add({
-        stem: word,
-        isSingleWord: true,
-        isRealWord: true,
-        isExact: false,
-        relation: rawTokens.length === 0 ? 'pattern' : 'tone',
-        vibe: resolvedVibe,
-      })
+  // 4c. Pull from the full 10,000-word English dictionary (when Auto) + deeper world roots
+  if (!inventedOnly && out.length < realQuota) {
+    if (autoFullEnglish.length > 0) {
+      const startAt =
+        step > 0 && autoFullEnglish.length > 400
+          ? (step * 71) % Math.max(1, autoFullEnglish.length - 250)
+          : 0
+      for (let i = 0; i < autoFullEnglish.length && out.length < realQuota; i++) {
+        const word = autoFullEnglish[(i + startAt) % autoFullEnglish.length]
+        add({
+          stem: word,
+          isSingleWord: true,
+          isRealWord: true,
+          isExact: false,
+          relation: rawTokens.length === 0 ? 'pattern' : 'tone',
+          vibe: resolvedVibe,
+        })
+      }
+    }
+    if (
+      (dictionaryOnly || (rules.singleWordOnly && activeLanguageCodes.length === 0)) &&
+      out.length < realQuota
+    ) {
+      const allReal = rotateArray(
+        WORLD_LANGUAGES.flatMap((lang) => lang.roots.map((r) => sanitizeStem(r)).filter(Boolean)),
+        step * 17,
+      )
+      for (const word of allReal) {
+        if (out.length >= (dictionaryOnly ? limit : realQuota)) break
+        add({
+          stem: word,
+          isSingleWord: true,
+          isRealWord: true,
+          isExact: false,
+          relation: rawTokens.length === 0 ? 'pattern' : 'tone',
+          vibe: resolvedVibe,
+        })
+      }
     }
   }
 
@@ -1144,7 +1191,7 @@ export function generateCandidates(
       add({
         stem,
         isSingleWord: true,
-        isRealWord: REAL_WORD_SET.has(stem),
+        isRealWord: REAL_WORD_SET.has(stem) || isLoadedDictionaryWord(stem),
         isExact: false,
         relation: rawTokens.length === 0 ? 'pattern' : 'tone',
         vibe: resolvedVibe,

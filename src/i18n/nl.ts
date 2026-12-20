@@ -184,6 +184,11 @@ export const nl: Messages = {
   },
   inspector: {
     title: 'Domeininspectie',
+    definitionSection: 'Betekenis uit woordenboek',
+    definitionLoading: 'Betekenis ophalen',
+    definitionNotFound:
+      'Geen woordenboekvermelding gevonden. Waarschijnlijk een verzonnen merknaam.',
+    openWiktionary: 'Wiktionary',
     verificationSection: 'Verificatie',
     brandScoreSection: 'Scoreverdeling',
     dnsSection: 'DNS-records',

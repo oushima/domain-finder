@@ -176,6 +176,10 @@ export interface Messages {
   }
   inspector: {
     title: string
+    definitionSection: string
+    definitionLoading: string
+    definitionNotFound: string
+    openWiktionary: string
     verificationSection: string
     brandScoreSection: string
     dnsSection: string
