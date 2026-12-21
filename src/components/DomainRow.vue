@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { Check, Copy, Heart, Info } from '@lucide/vue'
+import MotionStateButton from './MotionStateButton.vue'
 import type { DomainResult } from '../engine/scanner'
 import { formatPrice } from '../lib/currency'
 import { t } from '../i18n'
@@ -67,6 +68,20 @@ const sourceBadge = () => {
   if (s === 'dns') return t.value.results.sourceDns
   return ''
 }
+
+const sourceTitle = () => {
+  const s = props.item.source.split('+')[0]
+  const tip =
+    s === 'rdap'
+      ? t.value.results.sourceTipRdap
+      : s === 'whois'
+        ? t.value.results.sourceTipWhois
+        : s === 'dns'
+          ? t.value.results.sourceTipDns
+          : ''
+  if (!tip) return ''
+  return props.item.source.includes('+cache') ? `${tip} · ${t.value.results.sourceTipCached}` : tip
+}
 </script>
 
 <template>
@@ -132,7 +147,8 @@ const sourceBadge = () => {
     <div class="hidden sm:flex justify-end w-14">
       <span
         v-if="sourceBadge()"
-        class="px-1.5 py-0.5 rounded-md font-mono text-[10px] uppercase tracking-wider text-[var(--ink-muted)] bg-[var(--bg-muted)] border border-[var(--border-subtle)]"
+        :title="sourceTitle()"
+        class="px-1.5 py-0.5 rounded-md font-mono text-[10px] uppercase tracking-wider text-[var(--ink-muted)] bg-[var(--bg-muted)] border border-[var(--border-subtle)] cursor-help"
       >
         {{ sourceBadge() }}
       </span>
@@ -177,6 +193,7 @@ const sourceBadge = () => {
 
         <span
           v-if="sourceBadge()"
+          :title="sourceTitle()"
           class="sm:hidden px-1.5 py-0.5 rounded-md font-mono text-[10px] uppercase text-[var(--ink-muted)] bg-[var(--bg-muted)] border border-[var(--border-subtle)]"
         >
           {{ sourceBadge() }}
@@ -201,15 +218,25 @@ const sourceBadge = () => {
 
       <!-- Actions -->
       <div class="flex items-center gap-1.5">
-        <button
-          type="button"
-          class="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
-          :aria-label="t.results.copyDomain"
+        <MotionStateButton
+          :active="copied"
+          :aria-label="copied ? t.results.copied : t.results.copyDomain"
+          :title="copied ? t.results.copied : t.results.copyDomain"
+          button-class="w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer"
+          :class="
+            copied
+              ? 'text-[var(--status-avail-ink)] bg-[var(--status-avail-bg)]'
+              : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-hover)]'
+          "
           @click="copy"
         >
-          <Check v-if="copied" class="w-4 h-4 text-[var(--status-avail-ink)]" />
-          <Copy v-else class="w-4 h-4" />
-        </button>
+          <template #idle>
+            <Copy class="w-4 h-4 shrink-0" />
+          </template>
+          <template #active>
+            <Check class="w-4 h-4 shrink-0" />
+          </template>
+        </MotionStateButton>
 
         <button
           type="button"

@@ -151,7 +151,7 @@ function onPointerUp(): void {
       >
         <div
           ref="panelRef"
-          class="liquid-glass pointer-events-auto w-full flex flex-col overflow-hidden will-change-transform rounded-[28px] md:rounded-[24px] max-h-[calc(100dvh-max(24px,var(--safe-top))-16px)]"
+          class="liquid-glass pointer-events-auto w-full flex flex-col overflow-hidden will-change-transform rounded-[30px] md:rounded-[28px] max-h-[calc(100dvh-max(24px,var(--safe-top))-16px)]"
           :class="
             mode === 'drawer'
               ? 'md:w-[min(456px,calc(100vw-24px))] md:max-h-full'
@@ -160,7 +160,7 @@ function onPointerUp(): void {
         >
           <!-- Mobile Grabber Handle -->
           <div
-            class="md:hidden pt-2.5 pb-1.5 flex justify-center cursor-grab active:cursor-grabbing select-none"
+            class="md:hidden pt-2.5 pb-1 flex justify-center cursor-grab active:cursor-grabbing select-none"
             @pointerdown="onPointerDown"
             @pointermove="onPointerMove"
             @pointerup="onPointerUp"
@@ -169,15 +169,15 @@ function onPointerUp(): void {
             <span class="w-10 h-1 rounded-full bg-[var(--ink-muted)]/40" />
           </div>
 
-          <!-- Sticky Header -->
+          <!-- Sticky Header (concentric 16px pad with curved-corner title inset) -->
           <div
-            class="px-5 pt-2 md:pt-5 pb-3.5 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3"
+            class="px-4 pt-2 md:pt-4 pb-3.5 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3"
             @pointerdown="onPointerDown"
             @pointermove="onPointerMove"
             @pointerup="onPointerUp"
             @pointercancel="onPointerUp"
           >
-            <div class="min-w-0">
+            <div class="min-w-0 pl-2.5">
               <p
                 v-if="eyebrow"
                 class="font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--accent-solar)] mb-0.5"
@@ -193,23 +193,23 @@ function onPointerUp(): void {
             </div>
             <button
               type="button"
-              class="shrink-0 w-10 h-10 -mr-1.5 -mt-1 rounded-full flex items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-hover)]/70 transition-colors cursor-pointer"
+              class="shrink-0 w-10 h-10 rounded-full flex items-center justify-center border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-hover)]/80 hover:border-[var(--border-strong)] transition-colors cursor-pointer"
               :aria-label="closeLabel"
               @click="emit('close')"
             >
-              <X class="w-5 h-5" />
+              <X class="w-[18px] h-[18px]" />
             </button>
           </div>
 
           <!-- Scrollable Content -->
-          <div class="flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+          <div class="flex-1 overflow-y-auto overscroll-contain p-4">
             <slot />
           </div>
 
           <!-- Optional Sticky Footer -->
           <div
             v-if="$slots.footer"
-            class="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60"
+            class="p-4 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60"
           >
             <slot name="footer" />
           </div>

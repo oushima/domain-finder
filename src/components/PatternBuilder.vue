@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { Bookmark, Check, Plus, RotateCcw, Trash2 } from '@lucide/vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { Bookmark, Check, Plus, RotateCcw, Trash2, Undo2 } from '@lucide/vue'
 import LiquidGlassSheet from './LiquidGlassSheet.vue'
+import MotionStateButton from './MotionStateButton.vue'
 import {
   countActiveRules,
   createEmptyRules,
@@ -9,6 +10,7 @@ import {
   type PositionRule,
 } from '../engine/patterns'
 import type { FilterPreset } from '../lib/db'
+import { MOTION, prefersReducedMotion, springTo } from '../lib/motion'
 import { fmt, t } from '../i18n'
 
 const props = defineProps<{
@@ -30,6 +32,13 @@ const containsRaw = ref('')
 const excludesRaw = ref('')
 const presetName = ref('')
 const justSavedPreset = ref(false)
+const resetSnapshot = ref<{
+  draft: PatternRules
+  containsRaw: string
+  excludesRaw: string
+} | null>(null)
+const undoBannerRef = ref<HTMLDivElement | null>(null)
+const undoRendered = ref(false)
 
 function hydrateFromProps(): void {
   draft.value = {
@@ -45,10 +54,36 @@ function hydrateFromProps(): void {
 watch(
   () => props.open,
   (isOpen) => {
-    if (isOpen) hydrateFromProps()
+    if (isOpen) {
+      hydrateFromProps()
+      resetSnapshot.value = null
+      undoRendered.value = false
+    }
   },
   { immediate: true },
 )
+
+watch(resetSnapshot, async (val) => {
+  if (val) {
+    undoRendered.value = true
+    await nextTick()
+    if (undoBannerRef.value && !prefersReducedMotion()) {
+      const h = undoBannerRef.value.scrollHeight
+      springTo(undoBannerRef.value, { height: ['0px', `${h}px`], opacity: [0, 1] }, MOTION.crisp)
+    }
+  } else if (undoBannerRef.value && undoRendered.value) {
+    if (!prefersReducedMotion()) {
+      const h = undoBannerRef.value.offsetHeight
+      const ctrl = springTo(
+        undoBannerRef.value,
+        { height: [`${h}px`, '0px'], opacity: [1, 0] },
+        MOTION.snappy,
+      )
+      await ctrl?.finished
+    }
+    if (!resetSnapshot.value) undoRendered.value = false
+  }
+})
 
 const positionChoices = computed(() => [
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({
@@ -105,9 +140,30 @@ const activeCount = computed(() => {
 })
 
 function resetAll(): void {
+  const current = buildFinalRules()
+  if (countActiveRules(current) === 0 && !current.singleWordOnly) return
+  resetSnapshot.value = {
+    draft: {
+      ...draft.value,
+      contains: [...draft.value.contains],
+      excludes: [...draft.value.excludes],
+      positions: draft.value.positions.map((p) => ({ ...p })),
+    },
+    containsRaw: containsRaw.value,
+    excludesRaw: excludesRaw.value,
+  }
   draft.value = createEmptyRules()
   containsRaw.value = ''
   excludesRaw.value = ''
+}
+
+function undoReset(): void {
+  if (!resetSnapshot.value) return
+  const prev = resetSnapshot.value
+  resetSnapshot.value = null
+  draft.value = prev.draft
+  containsRaw.value = prev.containsRaw
+  excludesRaw.value = prev.excludesRaw
 }
 
 function submitRules(): void {
@@ -135,12 +191,30 @@ function handleLoadPreset(preset: FilterPreset): void {
 <template>
   <LiquidGlassSheet
     :open="open"
-    eyebrow="PATTERN STUDIO"
+    :eyebrow="t.filters.patternEyebrow"
     :title="t.filters.patternTitle"
     :subtitle="t.filters.patternSubtitle"
     :close-label="t.inspector.close"
     @close="emit('close')"
   >
+    <div v-if="undoRendered" ref="undoBannerRef" class="overflow-hidden mb-3">
+      <div
+        class="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/85 flex items-center justify-between gap-2.5"
+      >
+        <span class="text-xs font-medium text-[var(--ink-secondary)]">
+          {{ t.filters.draftResetNotice }}
+        </span>
+        <button
+          type="button"
+          class="h-8 px-3 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-xs font-semibold text-[var(--ink-primary)] inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+          @click="undoReset"
+        >
+          <Undo2 class="w-3.5 h-3.5 text-[var(--accent-solar)]" />
+          <span>{{ t.filters.undo }}</span>
+        </button>
+      </div>
+    </div>
+
     <div class="space-y-6">
       <!-- 1. Must contain & Must not contain -->
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -559,15 +633,26 @@ function handleLoadPreset(preset: FilterPreset): void {
             :placeholder="t.presets.namePlaceholder"
             class="flex-1 min-w-0 h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none focus:border-[var(--border-focus)]"
           />
-          <button
+          <MotionStateButton
             type="submit"
-            :disabled="!presetName.trim()"
-            class="h-10 px-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:border-[var(--accent-solar)] text-xs font-semibold text-[var(--ink-primary)] inline-flex items-center gap-1.5 disabled:opacity-45 transition-colors cursor-pointer shrink-0"
+            :active="justSavedPreset"
+            :disabled="!presetName.trim() && !justSavedPreset"
+            button-class="h-10 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center disabled:opacity-45 transition-colors cursor-pointer shrink-0"
+            :class="
+              justSavedPreset
+                ? 'border-[var(--status-avail-border)] bg-[var(--status-avail-bg)] text-[var(--status-avail-ink)]'
+                : 'border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:border-[var(--accent-solar)] text-[var(--ink-primary)]'
+            "
           >
-            <Check v-if="justSavedPreset" class="w-3.5 h-3.5 text-[var(--status-avail-ink)]" />
-            <Bookmark v-else class="w-3.5 h-3.5 text-[var(--accent-solar)]" />
-            <span>{{ justSavedPreset ? t.presets.savedNotice : t.presets.saveButton }}</span>
-          </button>
+            <template #idle>
+              <Bookmark class="w-3.5 h-3.5 text-[var(--accent-solar)] shrink-0" />
+              <span>{{ t.presets.saveButton }}</span>
+            </template>
+            <template #active>
+              <Check class="w-3.5 h-3.5 shrink-0" />
+              <span>{{ t.presets.savedNotice }}</span>
+            </template>
+          </MotionStateButton>
         </form>
 
         <div v-if="presets.length > 0" class="flex flex-wrap gap-2">
@@ -602,14 +687,20 @@ function handleLoadPreset(preset: FilterPreset): void {
 
     <template #footer>
       <div class="flex items-center justify-between gap-3">
-        <button
-          type="button"
-          class="h-10 px-3.5 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-hover)] inline-flex items-center gap-1.5 cursor-pointer"
-          @click="resetAll"
+        <MotionStateButton
+          :active="Boolean(resetSnapshot)"
+          button-class="h-10 px-3.5 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-hover)] inline-flex items-center justify-center cursor-pointer transition-colors"
+          @click="resetSnapshot ? undoReset() : resetAll()"
         >
-          <RotateCcw class="w-3.5 h-3.5" />
-          {{ t.filters.reset }}
-        </button>
+          <template #idle>
+            <RotateCcw class="w-3.5 h-3.5 shrink-0" />
+            <span>{{ t.filters.reset }}</span>
+          </template>
+          <template #active>
+            <Undo2 class="w-3.5 h-3.5 text-[var(--accent-solar)] shrink-0" />
+            <span>{{ t.filters.undo }}</span>
+          </template>
+        </MotionStateButton>
         <button
           type="button"
           class="h-10 px-5 rounded-xl bg-[var(--accent-solar)] text-[var(--ink-on-accent)] text-sm font-semibold hover:opacity-92 transition-opacity cursor-pointer"

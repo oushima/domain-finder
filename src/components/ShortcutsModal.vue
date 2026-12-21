@@ -14,7 +14,7 @@ const emit = defineEmits<{
 <template>
   <LiquidGlassSheet
     :open="open"
-    eyebrow="KEYBOARD"
+    :eyebrow="t.extras.shortcutsEyebrow"
     :title="t.extras.shortcutsTitle"
     :subtitle="t.extras.shortcutsSubtitle"
     :close-label="t.inspector.close"
@@ -29,7 +29,7 @@ const emit = defineEmits<{
           >
             /
           </kbd>
-          <span class="text-xs text-[var(--ink-muted)]">or</span>
+          <span class="text-xs text-[var(--ink-muted)]">{{ t.extras.or }}</span>
           <kbd
             class="px-2 py-1 rounded-lg bg-[var(--bg-muted)] border border-[var(--border-strong)] font-mono text-xs text-[var(--ink-primary)]"
           >

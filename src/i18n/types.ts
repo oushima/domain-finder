@@ -26,12 +26,14 @@ export interface Messages {
   }
   filters: {
     extensions: string
+    extensionsEyebrow: string
     extensionsTitle: string
     extensionsSubtitle: string
     customTldPlaceholder: string
     addTld: string
     selectAllPopular: string
     pattern: string
+    patternEyebrow: string
     patternTitle: string
     patternSubtitle: string
     singleWords: string
@@ -55,6 +57,8 @@ export interface Messages {
     clearAll: string
     applyRules: string
     reset: string
+    undo: string
+    draftResetNotice: string
     sortBest: string
     sortShortest: string
     sortPrice: string
@@ -175,6 +179,10 @@ export interface Messages {
     sourceRdap: string
     sourceWhois: string
     sourceDns: string
+    sourceTipRdap: string
+    sourceTipWhois: string
+    sourceTipDns: string
+    sourceTipCached: string
     atCostNote: string
     renewsAt: string
     perYear: string
@@ -214,6 +222,7 @@ export interface Messages {
     domain_hack: string
   }
   inspector: {
+    eyebrow: string
     title: string
     definitionSection: string
     definitionLoading: string
@@ -247,6 +256,7 @@ export interface Messages {
     close: string
   }
   shortlist: {
+    eyebrow: string
     title: string
     subtitle: string
     emptyTitle: string
@@ -257,6 +267,7 @@ export interface Messages {
     exportJson: string
     exportMarkdown: string
     clearAll: string
+    clearedNotice: string
     remove: string
     countLabel: string
   }
@@ -295,6 +306,7 @@ export interface Messages {
     shareCopied: string
     exportCsv: string
     installApp: string
+    shortcutsEyebrow: string
     shortcutsTitle: string
     shortcutsSubtitle: string
     shortcutSearch: string
@@ -303,6 +315,14 @@ export interface Messages {
     shortcutShortlist: string
     shortcutHelp: string
     shortcutClose: string
+    or: string
+  }
+  mobileNav: {
+    label: string
+    search: string
+    extensions: string
+    rules: string
+    saved: string
   }
   legal: {
     back: string

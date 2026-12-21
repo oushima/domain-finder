@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { Check, Copy, Download, ExternalLink, FileJson, Trash2 } from '@lucide/vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { Check, Copy, Download, ExternalLink, FileJson, Trash2, Undo2 } from '@lucide/vue'
 import LiquidGlassSheet from './LiquidGlassSheet.vue'
+import MotionStateButton from './MotionStateButton.vue'
 import type { DomainResult } from '../engine/scanner'
 import { fmt, t } from '../i18n'
 import { activeCurrency, convertFromUsd, formatPrice } from '../lib/currency'
+import { MOTION, prefersReducedMotion, springTo } from '../lib/motion'
 
 const props = defineProps<{
   open: boolean
@@ -16,10 +18,59 @@ const emit = defineEmits<{
   remove: [domain: string]
   updateNote: [domain: string, note: string]
   clearAll: []
+  restoreAll: [items: DomainResult[]]
   inspect: [item: DomainResult]
 }>()
 
 const copiedMd = ref(false)
+const clearedSnapshot = ref<DomainResult[] | null>(null)
+const undoRendered = ref(false)
+const undoBannerRef = ref<HTMLDivElement | null>(null)
+
+function handleClearAll(): void {
+  if (props.items.length === 0) return
+  clearedSnapshot.value = props.items.map((item) => ({ ...item }))
+  emit('clearAll')
+}
+
+function handleUndoClear(): void {
+  if (!clearedSnapshot.value) return
+  const restored = clearedSnapshot.value
+  clearedSnapshot.value = null
+  emit('restoreAll', restored)
+}
+
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (!isOpen) {
+      clearedSnapshot.value = null
+      undoRendered.value = false
+    }
+  },
+)
+
+watch(clearedSnapshot, async (val) => {
+  if (val) {
+    undoRendered.value = true
+    await nextTick()
+    if (undoBannerRef.value && !prefersReducedMotion()) {
+      const h = undoBannerRef.value.scrollHeight
+      springTo(undoBannerRef.value, { height: ['0px', `${h}px`], opacity: [0, 1] }, MOTION.crisp)
+    }
+  } else if (undoBannerRef.value && undoRendered.value) {
+    if (!prefersReducedMotion()) {
+      const h = undoBannerRef.value.offsetHeight
+      const ctrl = springTo(
+        undoBannerRef.value,
+        { height: [`${h}px`, '0px'], opacity: [1, 0] },
+        MOTION.snappy,
+      )
+      await ctrl?.finished
+    }
+    if (!clearedSnapshot.value) undoRendered.value = false
+  }
+})
 
 const totalAnnualUsd = computed(() =>
   props.items.reduce((sum, item) => sum + (item.wholesaleUsd || 0), 0),
@@ -97,12 +148,30 @@ async function copyMarkdown(): Promise<void> {
   <LiquidGlassSheet
     :open="open"
     mode="drawer"
-    eyebrow="SHORTLIST"
+    :eyebrow="t.shortlist.eyebrow"
     :title="t.shortlist.title"
     :subtitle="t.shortlist.subtitle"
     :close-label="t.inspector.close"
     @close="emit('close')"
   >
+    <div v-if="undoRendered" ref="undoBannerRef" class="overflow-hidden mb-3">
+      <div
+        class="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/85 flex items-center justify-between gap-2.5"
+      >
+        <span class="text-xs font-medium text-[var(--ink-secondary)]">
+          {{ t.shortlist.clearedNotice }}
+        </span>
+        <button
+          type="button"
+          class="h-8 px-3 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-xs font-semibold text-[var(--ink-primary)] inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+          @click="handleUndoClear"
+        >
+          <Undo2 class="w-3.5 h-3.5 text-[var(--accent-solar)]" />
+          <span>{{ t.filters.undo }}</span>
+        </button>
+      </div>
+    </div>
+
     <div v-if="items.length === 0" class="py-12 text-center space-y-2">
       <p class="text-sm font-semibold text-[var(--ink-primary)]">{{ t.shortlist.emptyTitle }}</p>
       <p class="text-xs text-[var(--ink-muted)] max-w-[260px] mx-auto leading-relaxed">
@@ -217,20 +286,30 @@ async function copyMarkdown(): Promise<void> {
             <FileJson class="w-3.5 h-3.5" />
             {{ t.shortlist.exportJson }}
           </button>
-          <button
-            type="button"
-            class="h-10 px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-xs font-semibold text-[var(--ink-primary)] inline-flex items-center justify-center gap-1.5 hover:bg-[var(--bg-hover)] cursor-pointer"
+          <MotionStateButton
+            :active="copiedMd"
+            button-class="h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center transition-colors cursor-pointer"
+            :class="
+              copiedMd
+                ? 'border-[var(--status-avail-border)] bg-[var(--status-avail-bg)] text-[var(--status-avail-ink)]'
+                : 'border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--ink-primary)] hover:bg-[var(--bg-hover)]'
+            "
             @click="copyMarkdown"
           >
-            <Check v-if="copiedMd" class="w-3.5 h-3.5 text-[var(--status-avail-ink)]" />
-            <Copy v-else class="w-3.5 h-3.5" />
-            {{ copiedMd ? t.results.copied : t.shortlist.exportMarkdown }}
-          </button>
+            <template #idle>
+              <Copy class="w-3.5 h-3.5 shrink-0" />
+              <span>{{ t.shortlist.exportMarkdown }}</span>
+            </template>
+            <template #active>
+              <Check class="w-3.5 h-3.5 shrink-0" />
+              <span>{{ t.results.copied }}</span>
+            </template>
+          </MotionStateButton>
         </div>
         <button
           type="button"
           class="w-full h-9 rounded-xl text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--status-taken-ink)] transition-colors cursor-pointer"
-          @click="emit('clearAll')"
+          @click="handleClearAll"
         >
           {{ t.shortlist.clearAll }}
         </button>

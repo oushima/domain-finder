@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Check, Copy, Download, Globe, Monitor, Smartphone } from '@lucide/vue'
+import BrandMark from './BrandMark.vue'
 import LiquidGlassSheet from './LiquidGlassSheet.vue'
+import MotionStateButton from './MotionStateButton.vue'
 import { t } from '../i18n'
 
 const props = defineProps<{
@@ -145,19 +147,27 @@ const orderedGuides = computed(() => {
     <div class="space-y-4">
       <div
         v-if="props.canPrompt"
-        class="p-4 rounded-2xl bg-[var(--accent-solar)]/10 border border-[var(--accent-solar)]/45 flex flex-wrap items-center justify-between gap-3"
+        class="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2.5"
       >
-        <p class="text-sm font-semibold text-[var(--ink-primary)]">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span
+            class="inline-flex items-center gap-1.5 px-2.5 h-7 rounded-full bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--ink-primary)]"
+          >
+            <BrandMark class="w-4 h-4" />
+            <span>{{ t.app.name }}</span>
+          </span>
+          <button
+            type="button"
+            class="h-9 px-3.5 rounded-xl bg-[var(--accent-solar)] text-[var(--ink-on-accent)] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-92 transition-opacity cursor-pointer shrink-0"
+            @click="emit('install')"
+          >
+            <Download class="w-3.5 h-3.5" />
+            <span>{{ t.extras.installApp }}</span>
+          </button>
+        </div>
+        <p class="text-sm font-medium text-[var(--ink-primary)]">
           {{ t.installGuide.instantButton }}
         </p>
-        <button
-          type="button"
-          class="h-10 px-4 rounded-xl bg-[var(--accent-solar)] text-[var(--ink-on-accent)] text-sm font-semibold inline-flex items-center gap-1.5 hover:opacity-92 transition-opacity cursor-pointer shrink-0"
-          @click="emit('install')"
-        >
-          <Download class="w-4 h-4" />
-          <span>{{ t.extras.installApp }}</span>
-        </button>
       </div>
 
       <p
@@ -193,20 +203,27 @@ const orderedGuides = computed(() => {
             </p>
 
             <div v-if="guide.manageUrls.length > 0" class="flex flex-wrap items-center gap-1.5">
-              <button
+              <MotionStateButton
                 v-for="url in guide.manageUrls"
                 :key="url"
-                type="button"
-                class="h-8 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-muted)] hover:border-[var(--accent-solar)] text-xs font-mono font-semibold text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                :active="copiedUrl === url"
+                button-class="h-8 px-2.5 rounded-lg border text-xs font-mono font-semibold inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                :class="
+                  copiedUrl === url
+                    ? 'border-[var(--status-avail-border)] bg-[var(--status-avail-bg)] text-[var(--status-avail-ink)]'
+                    : 'border-[var(--border-strong)] bg-[var(--bg-muted)] hover:border-[var(--accent-solar)] text-[var(--ink-primary)]'
+                "
                 @click="copyAppUrl(url)"
               >
-                <span>{{ url }}</span>
-                <Check
-                  v-if="copiedUrl === url"
-                  class="w-3.5 h-3.5 text-[var(--status-avail-ink)]"
-                />
-                <Copy v-else class="w-3.5 h-3.5 text-[var(--ink-muted)]" />
-              </button>
+                <template #idle>
+                  <span>{{ url }}</span>
+                  <Copy class="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
+                </template>
+                <template #active>
+                  <span>{{ url }}</span>
+                  <Check class="w-3.5 h-3.5 shrink-0" />
+                </template>
+              </MotionStateButton>
             </div>
           </div>
 

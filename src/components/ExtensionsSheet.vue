@@ -67,7 +67,7 @@ function selectPopular(): void {
 <template>
   <LiquidGlassSheet
     :open="open"
-    eyebrow="TLDS"
+    :eyebrow="t.filters.extensionsEyebrow"
     :title="t.filters.extensionsTitle"
     :subtitle="t.filters.extensionsSubtitle"
     :close-label="t.inspector.close"

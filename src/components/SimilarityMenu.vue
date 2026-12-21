@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from '@lucide/vue'
 import FlagIcon from './FlagIcon.vue'
+import LiquidGlassSheet from './LiquidGlassSheet.vue'
 import { WORLD_LANGUAGES, getLocalizedLanguageName } from '../lib/languages'
 import { MOTION, pressSpring, springTo } from '../lib/motion'
 import { currentLocale, t } from '../i18n'
@@ -39,6 +40,7 @@ const emit = defineEmits<{
 
 const open = ref(false)
 const rendered = ref(false)
+const isMobile = ref(false)
 const rootRef = ref<HTMLDivElement | null>(null)
 const triggerRef = ref<HTMLButtonElement | null>(null)
 const menuRef = ref<HTMLDivElement | null>(null)
@@ -121,6 +123,11 @@ function setSoundFeel(next: SoundFeel): void {
   emit('update:soundFeel', next)
 }
 
+function syncViewport(): void {
+  if (typeof window === 'undefined') return
+  isMobile.value = window.innerWidth < 640
+}
+
 function computeFloatingPosition(): void {
   if (typeof window === 'undefined' || !triggerRef.value) {
     floatingStyle.value = {}
@@ -149,10 +156,15 @@ function computeFloatingPosition(): void {
 
 async function setOpen(next: boolean): Promise<void> {
   if (next === open.value) return
+  syncViewport()
   if (next) {
+    open.value = true
+    if (isMobile.value) {
+      rendered.value = false
+      return
+    }
     computeFloatingPosition()
     rendered.value = true
-    open.value = true
     await nextTick()
     if (menuRef.value) {
       menuRef.value.style.opacity = '0'
@@ -161,7 +173,7 @@ async function setOpen(next: boolean): Promise<void> {
     }
   } else {
     open.value = false
-    if (menuRef.value) {
+    if (menuRef.value && rendered.value) {
       await springTo(menuRef.value, { opacity: 0, scale: 0.96, y: -4 }, MOTION.snappy)
     }
     rendered.value = false
@@ -169,7 +181,7 @@ async function setOpen(next: boolean): Promise<void> {
 }
 
 function onOutsideClick(e: MouseEvent): void {
-  if (!open.value) return
+  if (!open.value || isMobile.value) return
   if (rootRef.value && !rootRef.value.contains(e.target as Node)) {
     void setOpen(false)
   }
@@ -185,10 +197,12 @@ function onKeydown(e: KeyboardEvent): void {
 }
 
 function onResize(): void {
-  if (open.value) computeFloatingPosition()
+  syncViewport()
+  if (open.value && !isMobile.value) computeFloatingPosition()
 }
 
 onMounted(() => {
+  syncViewport()
   document.addEventListener('pointerdown', onOutsideClick)
   document.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', onResize, { passive: true })
@@ -239,11 +253,11 @@ onBeforeUnmount(() => {
     </button>
 
     <div
-      v-if="rendered"
+      v-if="rendered && !isMobile"
       ref="menuRef"
       role="dialog"
       :aria-label="t.similarity.title"
-      class="liquid-glass absolute top-[calc(100%+8px)] z-50 rounded-2xl p-3 w-[min(344px,calc(100vw-24px))] space-y-3"
+      class="liquid-glass absolute top-[calc(100%+8px)] z-50 rounded-[25px] p-3 w-[min(344px,calc(100vw-24px))] space-y-3"
       :style="floatingStyle"
     >
       <!-- Header -->
@@ -415,5 +429,147 @@ onBeforeUnmount(() => {
         </p>
       </div>
     </div>
+
+    <!-- Native mobile bottom sheet for similarity options -->
+    <LiquidGlassSheet
+      v-if="isMobile"
+      :open="open"
+      :title="t.similarity.title"
+      :subtitle="t.similarity.subtitle"
+      :close-label="t.inspector.close"
+      @close="setOpen(false)"
+    >
+      <div class="space-y-4">
+        <div class="flex flex-col gap-2">
+          <button
+            v-for="item in axisItems"
+            :key="item.id"
+            type="button"
+            role="checkbox"
+            :aria-checked="axes.includes(item.id)"
+            class="w-full p-3 rounded-xl border text-left flex items-start justify-between gap-2.5 transition-colors cursor-pointer"
+            :class="
+              axes.includes(item.id)
+                ? 'border-[var(--accent-solar)]/55 bg-[var(--accent-solar)]/12'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
+            "
+            @click="toggleAxis(item.id)"
+          >
+            <span class="flex items-start gap-2.5 min-w-0">
+              <span
+                class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5"
+                :class="
+                  axes.includes(item.id)
+                    ? 'bg-[var(--accent-solar)]/18 text-[var(--accent-solar)]'
+                    : 'bg-[var(--bg-muted)] text-[var(--ink-secondary)]'
+                "
+              >
+                <component :is="item.icon" class="w-4 h-4" />
+              </span>
+              <span class="min-w-0">
+                <span class="block text-sm font-semibold text-[var(--ink-primary)]">
+                  {{ item.label }}
+                </span>
+                <span class="block text-xs text-[var(--ink-muted)] leading-snug mt-0.5">
+                  {{ item.desc }}
+                </span>
+              </span>
+            </span>
+            <span
+              class="w-5 h-5 rounded-md border flex items-center justify-center shrink-0 mt-1 transition-colors"
+              :class="
+                axes.includes(item.id)
+                  ? 'bg-[var(--accent-solar)] border-[var(--accent-solar)] text-white'
+                  : 'border-[var(--border-strong)] bg-transparent'
+              "
+            >
+              <Check v-if="axes.includes(item.id)" class="w-3.5 h-3.5 stroke-[3]" />
+            </span>
+          </button>
+        </div>
+
+        <div class="pt-3 border-t border-[var(--border-subtle)] space-y-2">
+          <p class="px-1 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
+            {{ t.similarity.feelLabel }}
+          </p>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button
+              v-for="item in feelItems"
+              :key="item.id"
+              type="button"
+              class="h-10 px-3 rounded-xl border text-xs font-semibold transition-colors cursor-pointer truncate"
+              :class="
+                soundFeel === item.id
+                  ? 'bg-[var(--accent-solar)]/14 text-[var(--ink-primary)] border-[var(--accent-solar)]/55'
+                  : 'bg-[var(--bg-muted)]/70 text-[var(--ink-secondary)] border-[var(--border-subtle)]'
+              "
+              @click="setSoundFeel(item.id)"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+        </div>
+
+        <div class="pt-3 border-t border-[var(--border-subtle)] space-y-2">
+          <p class="px-1 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
+            {{ t.similarity.scopeLabel }}
+          </p>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              class="h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              :class="
+                scope === 'all'
+                  ? 'bg-[var(--accent-solar)]/14 text-[var(--ink-primary)] border-[var(--accent-solar)]/55'
+                  : 'bg-[var(--bg-muted)]/70 text-[var(--ink-secondary)] border-[var(--border-subtle)]'
+              "
+              @click="setScope('all')"
+            >
+              <Globe class="w-4 h-4 text-[var(--accent-solar)] shrink-0" />
+              <span class="truncate">{{ t.similarity.scopeAll }}</span>
+            </button>
+            <button
+              type="button"
+              class="h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              :class="
+                scope === 'selected'
+                  ? 'bg-[var(--accent-solar)]/14 text-[var(--ink-primary)] border-[var(--accent-solar)]/55'
+                  : 'bg-[var(--bg-muted)]/70 text-[var(--ink-secondary)] border-[var(--border-subtle)]'
+              "
+              @click="setScope('selected')"
+            >
+              <span class="truncate">{{ t.similarity.scopeSelected }}</span>
+            </button>
+          </div>
+          <p
+            v-if="!hasQuery && axes.length > 0"
+            class="px-3 py-2.5 rounded-xl bg-[var(--accent-solar)]/10 border border-[var(--accent-solar)]/25 text-xs text-[var(--ink-secondary)] leading-snug"
+          >
+            {{ t.similarity.emptyHint }}
+          </p>
+        </div>
+      </div>
+
+      <template #footer>
+        <div class="flex items-center justify-between gap-2.5">
+          <button
+            v-if="isActive"
+            type="button"
+            class="h-10 px-3.5 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold text-[var(--ink-secondary)] inline-flex items-center gap-1.5 cursor-pointer"
+            @click="clearAxes"
+          >
+            <RotateCcw class="w-3.5 h-3.5" />
+            <span>{{ t.similarity.clear }}</span>
+          </button>
+          <button
+            type="button"
+            class="h-10 px-5 rounded-xl bg-[var(--accent-solar)] text-[var(--ink-on-accent)] text-sm font-semibold cursor-pointer ml-auto"
+            @click="setOpen(false)"
+          >
+            {{ t.inspector.close }}
+          </button>
+        </div>
+      </template>
+    </LiquidGlassSheet>
   </div>
 </template>

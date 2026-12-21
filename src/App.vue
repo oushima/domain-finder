@@ -33,6 +33,8 @@ import ExtensionsSheet from './components/ExtensionsSheet.vue'
 import HalftoneSun from './components/HalftoneSun.vue'
 import InstallGuideModal from './components/InstallGuideModal.vue'
 import LegalPage from './components/LegalPage.vue'
+import MobileActionBar from './components/MobileActionBar.vue'
+import MotionStateButton from './components/MotionStateButton.vue'
 import PatternBuilder from './components/PatternBuilder.vue'
 import SegmentedControl from './components/SegmentedControl.vue'
 import ShortcutsModal from './components/ShortcutsModal.vue'
@@ -78,7 +80,7 @@ import {
   type FilterPreset,
 } from './lib/db'
 import { batchCheckDefinitions } from './lib/definitions'
-import { MOTION, pressSpring, springTo } from './lib/motion'
+import { MOTION, springTo } from './lib/motion'
 import { buildShareUrl, parseShareUrl } from './lib/shareUrl'
 import type { SimilarityAxis, SimilarityLangScope } from './lib/similarity'
 import { resolvedTheme, setTheme, themeMode, type ThemeMode } from './lib/theme'
@@ -1228,8 +1230,29 @@ function onBeforeInstallPrompt(e: Event): void {
   installPrompt.value = e as InstallPromptEvent
 }
 
+const anyOverlayOpen = computed(
+  () =>
+    extensionsOpen.value ||
+    patternOpen.value ||
+    shortlistOpen.value ||
+    shortcutsOpen.value ||
+    installGuideOpen.value ||
+    resetConfirmOpen.value ||
+    Boolean(inspectedDomain.value),
+)
+
+function focusSearchFromDock(): void {
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+  window.setTimeout(() => searchInputRef.value?.focus(), 140)
+}
+
 function clearShortlist(): void {
   shortlist.value = []
+  saveShortlist()
+}
+
+function restoreShortlist(items: DomainResult[]): void {
+  shortlist.value = items
   saveShortlist()
 }
 
@@ -1575,7 +1598,7 @@ onBeforeUnmount(() => {
         <!-- Hero Search Studio Bar -->
         <form
           ref="searchBoxRef"
-          class="relative h-[58px] sm:h-[64px] rounded-[20px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] flex items-center gap-2 pl-4 pr-2 overflow-hidden transition-colors"
+          class="relative h-[58px] sm:h-[64px] rounded-[22px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] flex items-center gap-2 pl-4 pr-2 overflow-hidden transition-colors"
           :class="searchFocused ? 'border-[var(--border-focus)]' : ''"
           @submit.prevent="onSubmitSearch"
         >
@@ -1608,25 +1631,24 @@ onBeforeUnmount(() => {
             <X class="w-4 h-4" />
           </button>
 
-          <button
-            type="button"
-            class="h-11 min-w-[88px] px-4 rounded-[14px] text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-[background-color,color,border-color,opacity] duration-200 cursor-pointer shrink-0 border"
+          <MotionStateButton
+            :active="isStoppable"
+            button-class="h-11 min-w-[92px] px-4 rounded-[14px] text-sm font-semibold inline-flex items-center justify-center transition-[background-color,color,border-color,opacity] duration-200 cursor-pointer shrink-0 border"
             :class="
               isStoppable
                 ? 'bg-[var(--bg-muted)] border-[var(--border-strong)] text-[var(--ink-primary)] hover:bg-[var(--bg-hover)]'
                 : 'bg-[var(--accent-solar)] border-transparent text-[var(--ink-on-accent)] hover:opacity-92'
             "
             @click="isStoppable ? stopScan() : onSubmitSearch()"
-            @pointerdown="pressSpring($event.currentTarget as HTMLElement, true)"
-            @pointerup="pressSpring($event.currentTarget as HTMLElement, false)"
-            @pointerleave="pressSpring($event.currentTarget as HTMLElement, false)"
           >
-            <Square
-              v-if="isStoppable"
-              class="w-3.5 h-3.5 fill-current text-[var(--accent-solar)] shrink-0"
-            />
-            <span>{{ isStoppable ? t.search.stop : t.search.button }}</span>
-          </button>
+            <template #idle>
+              <span>{{ t.search.button }}</span>
+            </template>
+            <template #active>
+              <Square class="w-3.5 h-3.5 fill-current text-[var(--accent-solar)] shrink-0" />
+              <span>{{ t.search.stop }}</span>
+            </template>
+          </MotionStateButton>
 
           <!-- Embedded Animated Halftone Scan Ribbon -->
           <div
@@ -1892,15 +1914,25 @@ onBeforeUnmount(() => {
                 <span>{{ t.extras.exportCsv }}</span>
               </button>
 
-              <button
-                type="button"
-                class="h-9 md:h-9.5 px-3 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[13px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              <MotionStateButton
+                :active="shareCopied"
+                button-class="h-9 md:h-9.5 px-3 rounded-full border text-[13px] font-medium inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                :class="
+                  shareCopied
+                    ? 'border-[var(--status-avail-border)] bg-[var(--status-avail-bg)] text-[var(--status-avail-ink)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                "
                 @click="copyShareSearchLink"
               >
-                <Check v-if="shareCopied" class="w-3.5 h-3.5 text-[var(--status-avail-ink)]" />
-                <Share2 v-else class="w-3.5 h-3.5 text-[var(--ink-muted)]" />
-                <span>{{ shareCopied ? t.extras.shareCopied : t.extras.shareLink }}</span>
-              </button>
+                <template #idle>
+                  <Share2 class="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
+                  <span>{{ t.extras.shareLink }}</span>
+                </template>
+                <template #active>
+                  <Check class="w-3.5 h-3.5 shrink-0" />
+                  <span>{{ t.extras.shareCopied }}</span>
+                </template>
+              </MotionStateButton>
 
               <DropdownMenu
                 v-model="sortBy"
@@ -2061,7 +2093,7 @@ onBeforeUnmount(() => {
 
     <!-- Minimal Footer with Privacy Policy & Terms of Service -->
     <footer
-      class="w-full max-w-[960px] mx-auto px-4 sm:px-6 pt-4 pb-[calc(18px+env(safe-area-inset-bottom,0px))] flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--ink-muted)] border-t border-[var(--border-subtle)]/60"
+      class="w-full max-w-[960px] mx-auto px-4 sm:px-6 pt-4 pb-[calc(88px+env(safe-area-inset-bottom,0px))] md:pb-[calc(18px+env(safe-area-inset-bottom,0px))] flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--ink-muted)] border-t border-[var(--border-subtle)]/60"
     >
       <span>{{ t.app.footerSpecimen }}</span>
       <nav class="flex flex-wrap items-center gap-4" aria-label="Footer">
@@ -2129,12 +2161,24 @@ onBeforeUnmount(() => {
       @remove="removeShortlist"
       @update-note="updateShortlistNote"
       @clear-all="clearShortlist"
+      @restore-all="restoreShortlist"
       @inspect="
         (item) => {
           shortlistOpen = false
           inspectedDomain = item
         }
       "
+    />
+
+    <MobileActionBar
+      :tld-count="selectedTlds.length"
+      :pattern-count="activePatternCount"
+      :shortlist-count="shortlist.length"
+      :hidden="anyOverlayOpen || updateAvailable"
+      @search="focusSearchFromDock"
+      @extensions="extensionsOpen = true"
+      @pattern="patternOpen = true"
+      @shortlist="shortlistOpen = true"
     />
 
     <ShortcutsModal :open="shortcutsOpen" @close="shortcutsOpen = false" />

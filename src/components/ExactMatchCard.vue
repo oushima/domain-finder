@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { Check, Copy, ExternalLink, Heart, Info, Sparkles } from '@lucide/vue'
+import MotionStateButton from './MotionStateButton.vue'
 import type { DomainResult } from '../engine/scanner'
 import { formatPrice } from '../lib/currency'
 import { fmt, t } from '../i18n'
@@ -51,6 +52,20 @@ function formatDate(iso?: string): string {
   if (!iso) return ''
   const d = new Date(iso)
   return Number.isNaN(d.getTime()) ? iso.slice(0, 10) : d.toISOString().slice(0, 10)
+}
+
+function sourceTitle(source: string): string {
+  const s = source.split('+')[0]
+  const tip =
+    s === 'rdap'
+      ? t.value.results.sourceTipRdap
+      : s === 'whois'
+        ? t.value.results.sourceTipWhois
+        : s === 'dns'
+          ? t.value.results.sourceTipDns
+          : ''
+  if (!tip) return ''
+  return source.includes('+cache') ? `${tip} · ${t.value.results.sourceTipCached}` : tip
 }
 </script>
 
@@ -107,7 +122,8 @@ function formatDate(iso?: string): string {
         <div class="flex items-center gap-2 font-mono text-[11px] text-[var(--ink-muted)]">
           <span
             v-if="result.source !== 'pending'"
-            class="px-2 py-0.5 rounded-md bg-[var(--bg-muted)] border border-[var(--border-subtle)] uppercase"
+            :title="sourceTitle(result.source)"
+            class="px-2 py-0.5 rounded-md bg-[var(--bg-muted)] border border-[var(--border-subtle)] uppercase cursor-help"
           >
             {{ result.source.split('+')[0] }}
           </span>
@@ -215,15 +231,25 @@ function formatDate(iso?: string): string {
               <span>{{ savedDomains.has(result.domain) ? t.results.saved : t.results.save }}</span>
             </button>
 
-            <button
-              type="button"
-              class="h-10 w-10 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/70 hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center justify-center transition-colors cursor-pointer"
-              :aria-label="t.results.copyDomain"
+            <MotionStateButton
+              :active="copied"
+              :aria-label="copied ? t.results.copied : t.results.copyDomain"
+              :title="copied ? t.results.copied : t.results.copyDomain"
+              button-class="h-10 w-10 rounded-xl border inline-flex items-center justify-center transition-colors cursor-pointer"
+              :class="
+                copied
+                  ? 'border-[var(--status-avail-border)] bg-[var(--status-avail-bg)] text-[var(--status-avail-ink)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-muted)]/70 hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              "
               @click="copyDomain(result.domain)"
             >
-              <Check v-if="copied" class="w-4 h-4 text-[var(--status-avail-ink)]" />
-              <Copy v-else class="w-4 h-4" />
-            </button>
+              <template #idle>
+                <Copy class="w-4 h-4 shrink-0" />
+              </template>
+              <template #active>
+                <Check class="w-4 h-4 shrink-0" />
+              </template>
+            </MotionStateButton>
 
             <button
               type="button"

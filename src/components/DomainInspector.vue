@@ -147,13 +147,27 @@ function porkbunUrl(domain: string): string {
 function icannUrl(domain: string): string {
   return `https://lookup.icann.org/en/lookup?name=${encodeURIComponent(domain)}`
 }
+
+function sourceTooltip(source: string): string {
+  const base = source.split('+')[0]
+  const cached = source.includes('+cache') ? ` (${t.value.inspector.sourceLabel}: cache)` : ''
+  const detail =
+    base === 'rdap'
+      ? t.value.results.sourceTipRdap
+      : base === 'whois'
+        ? t.value.results.sourceTipWhois
+        : base === 'dns'
+          ? t.value.results.sourceTipDns
+          : ''
+  return `${detail}${cached}`.trim()
+}
 </script>
 
 <template>
   <LiquidGlassSheet
     :open="Boolean(domain)"
     mode="drawer"
-    eyebrow="INSPECTOR"
+    :eyebrow="t.inspector.eyebrow"
     :title="domain ? domain.domain : t.inspector.title"
     :subtitle="
       domain
@@ -278,7 +292,10 @@ function icannUrl(domain: string): string {
           </div>
           <div>
             <dt class="text-xs text-[var(--ink-muted)]">{{ t.inspector.sourceLabel }}</dt>
-            <dd class="font-mono text-xs uppercase text-[var(--ink-primary)] mt-1">
+            <dd
+              class="font-mono text-xs uppercase text-[var(--ink-primary)] mt-1 cursor-help"
+              :title="sourceTooltip(domain.source)"
+            >
               {{ domain.source.replace('+cache', ' (cached)') }}
             </dd>
           </div>

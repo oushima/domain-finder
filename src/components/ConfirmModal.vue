@@ -70,15 +70,15 @@ onBeforeUnmount(() => {
       <div class="fixed inset-0 z-10 pointer-events-none flex items-center justify-center p-4">
         <div
           ref="cardRef"
-          class="liquid-glass pointer-events-auto w-full max-w-[400px] rounded-[24px] p-6 space-y-5"
+          class="liquid-glass pointer-events-auto w-full max-w-[400px] rounded-[29px] p-4 sm:p-5 space-y-5"
         >
-          <div class="flex items-start gap-3.5">
+          <div class="flex items-start gap-3.5 pl-1 pt-0.5">
             <div
-              class="w-10 h-10 rounded-2xl bg-[var(--accent-solar)]/14 text-[var(--accent-solar)] flex items-center justify-center shrink-0"
+              class="w-10 h-10 rounded-xl bg-[var(--accent-solar)]/14 text-[var(--accent-solar)] flex items-center justify-center shrink-0"
             >
               <RotateCcw class="w-5 h-5" />
             </div>
-            <div class="space-y-1 min-w-0">
+            <div class="space-y-1 min-w-0 pr-1">
               <h2 class="text-base font-bold text-[var(--ink-primary)]">{{ title }}</h2>
               <p class="text-sm text-[var(--ink-secondary)] leading-relaxed">{{ message }}</p>
             </div>

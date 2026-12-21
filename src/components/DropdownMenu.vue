@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import { Check, ChevronDown, Search, X } from '@lucide/vue'
 import FlagIcon from './FlagIcon.vue'
+import LiquidGlassSheet from './LiquidGlassSheet.vue'
 import { MOTION, pressSpring, springTo } from '../lib/motion'
 
 export interface DropdownOption {
@@ -47,6 +48,7 @@ const MAX_LIST_HEIGHT = 312
 
 const open = ref(false)
 const rendered = ref(false)
+const isMobile = ref(false)
 const filterText = ref('')
 const rootRef = ref<HTMLDivElement | null>(null)
 const menuRef = ref<HTMLDivElement | null>(null)
@@ -69,6 +71,13 @@ const visibleOptions = computed(() => {
       (o.keywords && o.keywords.toLowerCase().includes(q)),
   )
 })
+
+const useMobileSheet = computed(() => props.searchable && isMobile.value)
+
+function syncViewport(): void {
+  if (typeof window === 'undefined') return
+  isMobile.value = window.innerWidth < 640
+}
 
 function measureTargetHeight(): number {
   const inner = listInnerRef.value
@@ -106,9 +115,14 @@ function computeMenuPosition(): void {
 
 async function setOpen(next: boolean): Promise<void> {
   if (next === open.value) return
+  syncViewport()
   open.value = next
   if (next) {
     filterText.value = ''
+    if (useMobileSheet.value) {
+      rendered.value = false
+      return
+    }
     computeMenuPosition()
     rendered.value = true
     await nextTick()
@@ -121,7 +135,7 @@ async function setOpen(next: boolean): Promise<void> {
     if (props.searchable && typeof window !== 'undefined' && window.innerWidth >= 768) {
       searchRef.value?.focus()
     }
-  } else if (menuRef.value) {
+  } else if (menuRef.value && rendered.value) {
     const ctrl = springTo(menuRef.value, { scale: 0.95, y: -4, opacity: 0 }, MOTION.snappy)
     await ctrl?.finished
     if (!open.value) rendered.value = false
@@ -149,7 +163,7 @@ function selectOption(val: string): void {
 }
 
 function onDocClick(e: MouseEvent): void {
-  if (!open.value || !rootRef.value) return
+  if (!open.value || useMobileSheet.value || !rootRef.value) return
   if (!rootRef.value.contains(e.target as Node)) {
     void setOpen(false)
   }
@@ -163,13 +177,16 @@ function onKeydown(e: KeyboardEvent): void {
 }
 
 onMounted(() => {
+  syncViewport()
   document.addEventListener('pointerdown', onDocClick)
   document.addEventListener('keydown', onKeydown)
+  window.addEventListener('resize', syncViewport, { passive: true })
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocClick)
   document.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('resize', syncViewport)
 })
 
 watch(
@@ -232,11 +249,11 @@ watch(
     </button>
 
     <div
-      v-if="rendered"
+      v-if="rendered && !useMobileSheet"
       ref="menuRef"
       role="listbox"
       :aria-label="label"
-      class="liquid-glass absolute top-[calc(100%+8px)] z-50 rounded-2xl p-2"
+      class="liquid-glass absolute top-[calc(100%+8px)] z-50 rounded-[21px] p-2"
       :class="[
         align === 'right' ? 'right-0 origin-top-right' : 'left-0 origin-top-left',
         searchable ? 'w-[min(340px,calc(100vw-24px))]' : 'min-w-[224px]',
@@ -319,5 +336,77 @@ watch(
         </div>
       </div>
     </div>
+
+    <!-- Native mobile bottom-sheet picker for long searchable lists (e.g. 160+ world currencies) -->
+    <LiquidGlassSheet v-if="useMobileSheet" :open="open" :title="label" @close="setOpen(false)">
+      <div class="space-y-3">
+        <div class="relative">
+          <Search
+            class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--ink-muted)]"
+          />
+          <input
+            v-model="filterText"
+            type="text"
+            autocapitalize="off"
+            autocomplete="off"
+            spellcheck="false"
+            :placeholder="searchPlaceholder"
+            class="w-full h-11 pl-9 pr-9 rounded-xl bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-base text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none focus:border-[var(--border-focus)]"
+          />
+          <button
+            v-if="filterText"
+            type="button"
+            class="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
+            @click="filterText = ''"
+          >
+            <X class="w-4 h-4" />
+          </button>
+        </div>
+
+        <div class="space-y-1">
+          <button
+            v-for="opt in visibleOptions"
+            :key="opt.value"
+            type="button"
+            role="option"
+            :aria-selected="opt.value === modelValue"
+            class="w-full flex items-center justify-between gap-2.5 px-3 py-3 rounded-xl text-left text-sm transition-colors cursor-pointer"
+            :class="
+              opt.value === modelValue
+                ? 'bg-[var(--accent-solar)]/14 text-[var(--ink-primary)] font-semibold'
+                : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]'
+            "
+            @click="selectOption(opt.value)"
+          >
+            <span class="flex items-center gap-2.5 min-w-0">
+              <FlagIcon v-if="opt.flag" :code="opt.flag" />
+              <component
+                :is="opt.icon"
+                v-else-if="opt.icon"
+                class="w-4 h-4 shrink-0"
+                :class="opt.iconClass ?? 'text-[var(--ink-secondary)]'"
+              />
+              <span class="whitespace-nowrap font-medium text-[var(--ink-primary)]">
+                {{ opt.label }}
+              </span>
+              <span v-if="opt.meta" class="font-mono text-xs text-[var(--ink-muted)] truncate">
+                {{ opt.meta }}
+              </span>
+            </span>
+            <Check
+              v-if="opt.value === modelValue"
+              class="w-4 h-4 text-[var(--accent-solar)] shrink-0"
+            />
+          </button>
+
+          <p
+            v-if="visibleOptions.length === 0"
+            class="px-3 py-6 text-center text-sm text-[var(--ink-muted)]"
+          >
+            —
+          </p>
+        </div>
+      </div>
+    </LiquidGlassSheet>
   </div>
 </template>
