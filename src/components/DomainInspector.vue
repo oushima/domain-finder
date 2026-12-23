@@ -337,7 +337,7 @@ function sourceTooltip(source: string): string {
             class="h-full rounded-full transition-all duration-300"
             :style="{
               width: `${domain.score}%`,
-              background: 'linear-gradient(90deg, #FFD23F 0%, #EF6F26 65%, #A32D0C 100%)',
+              background: 'var(--accent-solar)',
             }"
           />
         </div>

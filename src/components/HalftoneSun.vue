@@ -101,22 +101,23 @@ function drawHalftoneSun(canvas: HTMLCanvasElement, t: number, energy: number): 
       const radius = Math.min(spacing * 0.47, Math.pow(intensity, 0.84) * spacing * 0.47)
       if (radius < 0.55) continue
 
+      const isDark = document.documentElement.dataset.theme === 'dark'
       let r: number
       let g: number
       let b: number
-      if (intensity > 0.6) {
-        const k = (intensity - 0.6) / 0.4
-        r = Math.round(239 + (255 - 239) * k)
-        g = Math.round(111 + (210 - 111) * k)
-        b = Math.round(38 + (63 - 38) * k)
+      if (isDark) {
+        const shade = Math.round(115 + (244 - 115) * intensity)
+        r = shade
+        g = shade
+        b = Math.min(255, shade + 2)
       } else {
-        const k = intensity / 0.6
-        r = Math.round(163 + (239 - 163) * k)
-        g = Math.round(45 + (111 - 45) * k)
-        b = Math.round(12 + (38 - 12) * k)
+        const shade = Math.round(92 - (92 - 20) * intensity)
+        r = shade
+        g = shade
+        b = Math.min(255, shade + 3)
       }
 
-      const alpha = Math.min(0.94, intensity * 0.98)
+      const alpha = Math.min(isDark ? 0.72 : 0.78, intensity * (isDark ? 0.78 : 0.82))
       ctx.fillStyle = `rgba(${r},${g},${b},${alpha.toFixed(3)})`
       ctx.beginPath()
       ctx.arc(x, y, radius, 0, Math.PI * 2)

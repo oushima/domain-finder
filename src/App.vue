@@ -1273,7 +1273,7 @@ watch(searchFocused, (focused) => {
     {
       scale: focused ? 1.006 : 1,
       boxShadow: focused
-        ? '0 0 0 3px var(--accent-glow), 0 14px 36px -12px rgb(239 111 38 / 0.22)'
+        ? '0 0 0 3px var(--accent-glow), 0 14px 36px -12px rgb(0 0 0 / 0.14)'
         : '0 2px 10px -4px rgb(0 0 0 / 0.06)',
     },
     MOTION.snappy,

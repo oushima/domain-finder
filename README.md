@@ -1,5 +1,9 @@
 <div align="center">
-  <img src="./public/solaris-icon-192.png" alt="Solaris app icon" width="88" height="88" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/solaris-icon-readme-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/solaris-icon-readme-light.png" />
+    <img src="./docs/solaris-icon-readme-light.png" alt="Solaris app icon" width="96" height="96" />
+  </picture>
   <h1>Solaris Domain Name Search</h1>
   <p>
     <strong>Fast, zero-token domain availability scanner, multilingual name finder, and native Rust MCP server.</strong><br />
@@ -8,13 +12,13 @@
 
   <p>
     <a href="https://oushima.github.io/solaris-domain-name-search/">
-      <img src="https://img.shields.io/badge/Live_App-GitHub_Pages-EF6F26?style=for-the-badge" alt="Live App" />
+      <img src="https://img.shields.io/badge/Live_App-GitHub_Pages-18181B?style=for-the-badge" alt="Live App" />
     </a>
     <a href="./LICENSE">
       <img src="https://img.shields.io/badge/License-AGPL--3.0-18181B?style=for-the-badge" alt="License AGPL-3.0" />
     </a>
-    <img src="https://img.shields.io/badge/Vue_3_%C2%B7_Go_%C2%B7_Rust_MCP-0D0E11?style=for-the-badge" alt="Vue 3, Go, and Rust MCP" />
-    <img src="https://img.shields.io/badge/78_Languages-413k+_Words-2563EB?style=for-the-badge" alt="78 Languages" />
+    <img src="https://img.shields.io/badge/Vue_3_%C2%B7_Go_%C2%B7_Rust_MCP-0A0A0B?style=for-the-badge" alt="Vue 3, Go, and Rust MCP" />
+    <img src="https://img.shields.io/badge/78_Languages-413k+_Words-18181B?style=for-the-badge" alt="78 Languages" />
   </p>
 
   <p>

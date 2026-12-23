@@ -4,12 +4,12 @@
   --font-sans: 'Plus Jakarta Sans', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-  /* Halftone Sun Accent Swatches */
-  --color-sun-cream: #fff4e0;
-  --color-sun-sand: #ffe9c4;
-  --color-sun-gold: #ffd23f;
-  --color-sun-solar: #ef6f26;
-  --color-sun-ember: #a32d0c;
+  /* Monochrome Solaris Accent Swatches (matching Cissos) */
+  --color-sun-cream: #fafafb;
+  --color-sun-sand: #f1f1f4;
+  --color-sun-gold: #52525b;
+  --color-sun-solar: #18181b;
+  --color-sun-ember: #09090b;
 }
 
 @layer base {
@@ -27,93 +27,93 @@
     --safe-left: env(safe-area-inset-left, 0px);
     --safe-right: env(safe-area-inset-right, 0px);
 
-    /* Clean Neutral Light Theme — Halftone Sun reserved for accents & artwork */
-    --bg-canvas: #f8f9fb;
-    --bg-muted: #f0f2f6;
+    /* Clean Neutral Light Theme — Monochrome obsidian accents matching Cissos */
+    --bg-canvas: #fafafb;
+    --bg-muted: #f1f1f4;
     --bg-elevated: #ffffff;
-    --bg-hover: #eceff4;
+    --bg-hover: #ececf0;
 
-    --ink-primary: #111318;
-    --ink-secondary: #4c5363;
-    --ink-muted: #767f92;
+    --ink-primary: #0e0e10;
+    --ink-secondary: #47474f;
+    --ink-muted: #6e6e78;
     --ink-on-accent: #ffffff;
 
-    --accent-sun: #ffd23f;
-    --accent-solar: #ef6f26;
-    --accent-ember: #a32d0c;
-    --accent-glow: rgb(239 111 38 / 0.18);
+    --accent-sun: #52525b;
+    --accent-solar: #18181b;
+    --accent-ember: #09090b;
+    --accent-glow: rgb(24 24 27 / 0.12);
 
-    --border-subtle: rgb(17 19 24 / 0.08);
-    --border-strong: rgb(17 19 24 / 0.15);
-    --border-focus: #ef6f26;
+    --border-subtle: rgb(14 14 16 / 0.09);
+    --border-strong: rgb(14 14 16 / 0.16);
+    --border-focus: #18181b;
 
-    --status-avail-ink: #13733e;
-    --status-avail-bg: rgb(22 163 74 / 0.1);
-    --status-avail-border: rgb(22 163 74 / 0.24);
+    --status-avail-ink: #1d8a38;
+    --status-avail-bg: rgb(29 138 56 / 0.1);
+    --status-avail-border: rgb(29 138 56 / 0.26);
 
-    --status-taken-ink: #b93815;
-    --status-taken-bg: rgb(185 56 21 / 0.08);
-    --status-taken-border: rgb(185 56 21 / 0.18);
+    --status-taken-ink: #c62828;
+    --status-taken-bg: rgb(255 59 48 / 0.08);
+    --status-taken-border: rgb(255 59 48 / 0.22);
 
-    --status-check-ink: #a16207;
-    --status-check-bg: rgb(255 210 63 / 0.24);
-    --status-check-border: rgb(239 111 38 / 0.22);
+    --status-check-ink: #925800;
+    --status-check-bg: rgb(178 107 0 / 0.1);
+    --status-check-border: rgb(178 107 0 / 0.24);
 
     /* iOS Liquid Glass — Neutral Light */
-    --glass-header-bg: rgb(248 249 251 / 0.86);
-    --glass-bg: rgb(255 255 255 / 0.9);
+    --glass-header-bg: rgb(250 250 251 / 0.88);
+    --glass-bg: rgb(255 255 255 / 0.92);
     --glass-bg-fallback: rgb(255 255 255 / 0.98);
-    --glass-border: rgb(17 19 24 / 0.1);
-    --glass-specular: inset 0 1px 0 rgb(255 255 255 / 0.95), inset 0 -0.5px 0 rgb(17 19 24 / 0.06);
-    --glass-shadow: 0 22px 52px -14px rgb(17 19 24 / 0.14), 0 4px 16px -4px rgb(17 19 24 / 0.06);
-    --scrim-bg: rgb(17 19 24 / 0.26);
-    --sun-opacity: 0.34;
+    --glass-border: rgb(14 14 16 / 0.1);
+    --glass-specular: inset 0 1px 0 rgb(255 255 255 / 0.95), inset 0 -0.5px 0 rgb(14 14 16 / 0.06);
+    --glass-shadow: 0 22px 52px -14px rgb(14 14 16 / 0.14), 0 4px 16px -4px rgb(14 14 16 / 0.06);
+    --scrim-bg: rgb(14 14 16 / 0.26);
+    --sun-opacity: 0.22;
   }
 
   html[data-theme='dark'] {
     color-scheme: dark;
 
-    /* Antigravity Neutral Obsidian Dark Theme (zero brown tint) */
-    --bg-canvas: #0d0e11;
-    --bg-muted: #14161b;
-    --bg-elevated: #181b21;
-    --bg-hover: #20242d;
+    /* Pure Neutral Obsidian Dark Theme (zero brown tint, matching Cissos) */
+    --bg-canvas: #0a0a0b;
+    --bg-muted: #131315;
+    --bg-elevated: #17171a;
+    --bg-hover: #1f1f24;
 
-    --ink-primary: #f4f5f8;
-    --ink-secondary: #a8aebc;
-    --ink-muted: #72798a;
-    --ink-on-accent: #0d0e11;
+    --ink-primary: #f5f5f7;
+    --ink-secondary: #a6a6ae;
+    --ink-muted: #7a7a83;
+    --ink-on-accent: #0a0a0b;
 
-    --accent-sun: #ffd23f;
-    --accent-solar: #ff7a2f;
-    --accent-ember: #e0531c;
-    --accent-glow: rgb(255 122 47 / 0.24);
+    --accent-sun: #a6a6ae;
+    --accent-solar: #f4f4f5;
+    --accent-ember: #ffffff;
+    --accent-glow: rgb(244 244 245 / 0.16);
 
     --border-subtle: rgb(255 255 255 / 0.08);
-    --border-strong: rgb(255 255 255 / 0.15);
-    --border-focus: #ff7a2f;
+    --border-strong: rgb(255 255 255 / 0.16);
+    --border-focus: #f4f4f5;
 
-    --status-avail-ink: #4ade80;
-    --status-avail-bg: rgb(34 197 94 / 0.14);
-    --status-avail-border: rgb(74 222 128 / 0.28);
+    --status-avail-ink: #30d158;
+    --status-avail-bg: rgb(48 209 88 / 0.14);
+    --status-avail-border: rgb(48 209 88 / 0.28);
 
-    --status-taken-ink: #fb923c;
-    --status-taken-bg: rgb(255 122 47 / 0.14);
-    --status-taken-border: rgb(255 122 47 / 0.25);
+    --status-taken-ink: #ff6961;
+    --status-taken-bg: rgb(255 69 58 / 0.14);
+    --status-taken-border: rgb(255 69 58 / 0.28);
 
-    --status-check-ink: #ffd23f;
-    --status-check-bg: rgb(255 210 63 / 0.13);
-    --status-check-border: rgb(255 210 63 / 0.25);
+    --status-check-ink: #ffd60a;
+    --status-check-bg: rgb(255 214 10 / 0.13);
+    --status-check-border: rgb(255 214 10 / 0.25);
 
-    /* iOS Liquid Glass — Antigravity Neutral Dark */
-    --glass-header-bg: rgb(13 14 17 / 0.86);
-    --glass-bg: rgb(22 24 30 / 0.9);
-    --glass-bg-fallback: rgb(22 24 30 / 0.98);
+    /* iOS Liquid Glass — Pure Neutral Dark */
+    --glass-header-bg: rgb(10 10 11 / 0.88);
+    --glass-bg: rgb(19 19 21 / 0.92);
+    --glass-bg-fallback: rgb(19 19 21 / 0.98);
     --glass-border: rgb(255 255 255 / 0.12);
     --glass-specular: inset 0 1px 0 rgb(255 255 255 / 0.14), inset 0 -0.5px 0 rgb(0 0 0 / 0.45);
     --glass-shadow: 0 26px 64px -12px rgb(0 0 0 / 0.78), 0 6px 20px -4px rgb(0 0 0 / 0.5);
-    --scrim-bg: rgb(5 6 8 / 0.62);
-    --sun-opacity: 0.3;
+    --scrim-bg: rgb(5 5 6 / 0.62);
+    --sun-opacity: 0.18;
   }
 
   html,
@@ -161,6 +161,30 @@
       font-size: inherit;
     }
   }
+}
+
+/* Theme-aware monochrome brand icon (zero JS flash, matching Cissos) */
+.brand-icon-dark {
+  display: none;
+}
+.brand-icon-light {
+  display: block;
+}
+
+@media (prefers-color-scheme: dark) {
+  html[data-theme-mode='auto'] .brand-icon-light {
+    display: none;
+  }
+  html[data-theme-mode='auto'] .brand-icon-dark {
+    display: block;
+  }
+}
+
+html[data-theme='dark'] .brand-icon-light {
+  display: none;
+}
+html[data-theme='dark'] .brand-icon-dark {
+  display: block;
 }
 
 /* iOS Liquid Glass Material */

@@ -31,7 +31,7 @@ function syncDocument(): void {
   document.documentElement.dataset.themeMode = themeMode.value
   document.documentElement.dataset.theme = theme
   const metas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')
-  const color = theme === 'dark' ? '#0D0E11' : '#F8F9FB'
+  const color = theme === 'dark' ? '#0A0A0B' : '#FAFAFB'
   for (const meta of Array.from(metas)) {
     meta.content = color
   }

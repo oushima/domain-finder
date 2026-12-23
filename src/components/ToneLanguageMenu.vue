@@ -397,7 +397,7 @@ watch(filterText, () => {
                   class="w-4.5 h-4.5 rounded-md border flex items-center justify-center transition-colors"
                   :class="
                     languages.includes(lang.code)
-                      ? 'bg-[var(--accent-solar)] border-[var(--accent-solar)] text-white'
+                      ? 'bg-[var(--accent-solar)] border-[var(--accent-solar)] text-[var(--ink-on-accent)]'
                       : 'border-[var(--border-strong)] bg-transparent'
                   "
                 >
@@ -510,7 +510,7 @@ watch(filterText, () => {
                   class="w-5 h-5 rounded-md border flex items-center justify-center transition-colors"
                   :class="
                     languages.includes(lang.code)
-                      ? 'bg-[var(--accent-solar)] border-[var(--accent-solar)] text-white'
+                      ? 'bg-[var(--accent-solar)] border-[var(--accent-solar)] text-[var(--ink-on-accent)]'
                       : 'border-[var(--border-strong)] bg-transparent'
                   "
                 >
